@@ -251,7 +251,7 @@ def datagokr():
             open(f'{OUT}/{i}.bin', 'wb').write(body)
 
 
-SEOUL_OA = 'OA-22391 OA-22392 OA-15005 OA-12036 OA-13092 OA-22843'.split()
+SEOUL_OA = 'OA-15446 OA-15447 OA-22128 OA-22132 OA-12036 OA-13092 OA-22843'.split()
 
 
 def seoulfile():
@@ -259,7 +259,7 @@ def seoulfile():
     os.makedirs(OUT, exist_ok=True)
     for oa in SEOUL_OA:
         try:
-            t = html.unescape(get(f'https://data.seoul.go.kr/dataList/{oa}/F/1/datasetView.do'))
+            t = html.unescape(get(f'https://data.seoul.go.kr/dataList/{oa}/S/1/datasetView.do'))
         except SystemExit as e:
             print(oa, e)
             continue
@@ -268,8 +268,9 @@ def seoulfile():
         files = re.findall(r"""title="([^"]+)" onclick="javascript:downloadFile\('(\d+)'\)""", t)
         print(oa, '파일', files[:5], '이용조건', sorted(set(re.findall(r'(?:공공누리|저작자|출처표시|제\d유형|CC BY)[^<"]{0,40}', t)))[:4])
         if not files:
-            for m in list(re.finditer(r'onclick="[^"]*(?:own|CSV|csv|xcel)[^"]*"|function \w*(?:own|xcel)\w*\([^)]*\)\s*\{[^}]{0,300}', t))[:6]:
+            for m in list(re.finditer(r'function (?:doAction|sheetDown|serviceDownload)\w*\(.{0,1500}|<form[^>]*[sS]heet.{0,1500}?</form>', t, re.S))[:6] if oa == SEOUL_OA[0] else []:
                 print(oa, '..', re.sub(r'\s+', ' ', m[0]))
+            print(oa, re.search(r'<meta[^>]*og:title[^>]*', t))
             continue
         url = 'https://datafile.seoul.go.kr/bigfile/iot/inf/nio_download.do?&useCache=false'
         try:
@@ -288,12 +289,6 @@ def seoulfile():
         print(oa, len(body), '바이트', body[:2])
         if 0 < len(body) < 2_000_000:
             open(f'{OUT}/{oa}.b64', 'wb').write(base64.encodebytes(body))
-    for i in DATAGOKR + ['15052359']:
-        try:
-            t = html.unescape(get(f'https://www.data.go.kr/data/{i}/fileData.do'))
-            print(i, sorted(set(re.findall(r'https?://data\.seoul\.go\.kr/[^\s"\'<>]+|OA-\d+', t)))[:5])
-        except SystemExit as e:
-            print(i, e)
 
 
 def seoul(name):
