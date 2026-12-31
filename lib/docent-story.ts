@@ -1,8 +1,9 @@
 import {photoResearchThumbnail, photoResearchText, type PhotoResearchBundle, type PhotoResearchItem} from './photo-research';
 import {documentContext, safeDocumentUrl, type DocumentBundle} from './document-research';
 import {matchRegions, sources} from './history';
+import type {PhotoPlacement} from './photo-placement';
 export type StoryEvidence = {title:string;url:string|null;institution:string;locator?:string;note?:string};
-export type StoryScene = {id:string;kind:'photo'|'document';date:string;year:number|null;order:number;title:string;text:string;scope:'dong'|'district';photos:PhotoResearchItem[];cutCount:number;evidence:StoryEvidence[]};
+export type StoryScene = {id:string;kind:'photo'|'document';date:string;year:number|null;order:number;title:string;text:string;scope:'dong'|'district';photos:PhotoResearchItem[];cutCount:number;evidence:StoryEvidence[];placement?:PhotoPlacement};
 export type DocentStory = {district:string;dong:string;scenes:StoryScene[];total:number;photoRecords:number;photoGroups:number;unpictured:number;version:string};
 /** Presentation only: original claims and evidence IDs remain in the downloadable archive. */
 export function readingText(value:string, maxSentences=3) {
@@ -97,7 +98,7 @@ export function composeByYear(scenes:StoryScene[],focus:string[]=[]):StoryScene[
   if(!out.length)for(const s of (groups.get('undated')||[]).sort(rank).slice(0,6))if(!usedText.has(norm(s.text))){usedText.add(norm(s.text));out.push(s);}
   return out.sort((a,b)=>a.order-b.order||a.id.localeCompare(b.id));
 }
-export function buildDocentStory(photos:PhotoResearchBundle, documents:DocumentBundle, district:string,dong:string, manual:PhotoResearchItem[]=[]):DocentStory {
+export function buildDocentStory(photos:PhotoResearchBundle, documents:DocumentBundle, district:string,dong:string, manual:PhotoResearchItem[]=[], placementOf?:(item:PhotoResearchItem)=>PhotoPlacement):DocentStory {
   const eligible=photos.items.filter(item=>item.recordType==='visual'&&!item.candidate&&!item.correctionOf&&!item.conflictMentioned);
   const localBatchIds=new Set(photos.meta.files.filter(f=>f.collectionScope==='dong'&&f.district===district&&f.dong===dong).map(f=>f.id));
   const local=eligible.filter(i=>localBatchIds.has(i.batchId)||i.regionLinks?.some(l=>l['자치구']===district&&l['법정동']===dong&&l['조사단계']==='법정동'));
@@ -105,7 +106,9 @@ export function buildDocentStory(photos:PhotoResearchBundle, documents:DocumentB
   const manualLocal=manual.filter(i=>i.district===district&&i.dong===dong);
   const manualDistrict=manual.filter(i=>i.district===district&&!i.dong);
   // Fall back to district photos when the neighborhood has records but none with a displayable image.
-  const localRows=[...local,...manualLocal];const localPictured=localRows.filter(i=>photoResearchThumbnail(i));
+  // A photo whose own title names another 구's place does not belong to this 동, whatever its caption mentions in passing.
+  const placements=new Map([...local,...manualLocal].map(i=>[i,placementOf?.(i)]));
+  const localRows=[...placements].filter(([,placement])=>placement!=='elsewhere').map(([i])=>i);const localPictured=localRows.filter(i=>photoResearchThumbnail(i));
   const scope=localPictured.length?'dong':'district';
   const rows=localPictured.length?localRows:[...eligible.filter(i=>districtBatchIds.has(i.batchId)),...manualDistrict];
   const pictured=rows.filter(i=>photoResearchThumbnail(i));
@@ -115,7 +118,7 @@ export function buildDocentStory(photos:PhotoResearchBundle, documents:DocumentB
   const scenes:StoryScene[]=groups.map(cuts=>{
     const item=cuts.find(i=>i.values['내용설명'])||cuts[0];const time=historicalDate(item.values);
     const unique=[...new Map(cuts.map(i=>[photoResearchThumbnail(i),i])).values()];
-    return {id:item.id,kind:'photo',date:time.label,year:time.year,order:time.order,title:readingText(item.values['자료명']||item.id),text:readingText(item.values['사이트용캡션초안']||item.values['내용설명']||'이 시각자료의 내용은 제공기관 원문에서 확인할 수 있어요.',50),scope,photos:unique.slice(0,20),cutCount:cuts.length,evidence:cuts.slice(0,20).map(i=>({title:photoResearchText(i.values['자료명']||i.id),url:i.sourceUrl,institution:i.values['제공기관·채널']||i.provider,locator:i.values['페이지·도판번호'],note:i.metadataWarnings?.join(' · ')||i.values['주소관계근거']||i.relation}))};
+    const placement=scope==='dong'?placements.get(item):undefined;return {id:item.id,kind:'photo',date:time.label,year:time.year,order:time.order,title:readingText(item.values['자료명']||item.id),text:readingText(item.values['사이트용캡션초안']||item.values['내용설명']||'이 시각자료의 내용은 제공기관 원문에서 확인할 수 있어요.',50),scope:placement==='nearby'?'district':scope,...(placement&&placement!=='here'?{placement}:{}),photos:unique.slice(0,20),cutCount:cuts.length,evidence:cuts.slice(0,20).map(i=>({title:photoResearchText(i.values['자료명']||i.id),url:i.sourceUrl,institution:i.values['제공기관·채널']||i.provider,locator:i.values['페이지·도판번호'],note:i.metadataWarnings?.join(' · ')||i.values['주소관계근거']||i.relation}))};
   });
   const exact=documents.targets.filter(t=>t.district===district&&t.level==='법정동'&&t.name===dong);const ids=new Set(exact.map(t=>t.id));
   const timeline=documents.tables.timeline.filter(r=>r.targetIds.some(id=>ids.has(id))&&!r.issues.length&&!/상충 확인/.test(r.status));

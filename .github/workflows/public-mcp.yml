@@ -1,7 +1,7 @@
 name: Public MCP deployment contract
 on:
   pull_request:
-    paths: ['deploy/public-mcp/**', 'scripts/build-public-mcp*.mjs', 'scripts/probe-public-mcp.mjs', 'lib/mcp-*.ts', 'lib/bigquery-place.ts', 'lib/place-answer.ts', 'lib/place-photo-card.ts', 'app/mcp/**', 'tests/public-mcp*', 'tests/research-catalog.test.mjs', '.github/workflows/public-mcp.yml', '.github/workflows/full-test-suite.yml']
+    paths: ['deploy/public-mcp/**', 'scripts/build-public-mcp*.mjs', 'scripts/probe-public-mcp.mjs', 'lib/mcp-*.ts', 'lib/bigquery-place.ts', 'lib/place-answer.ts', 'lib/place-photo-card.ts', 'lib/answer-language.ts', 'lib/photo-placement.ts', 'lib/docent-*.ts', 'lib/building-register.ts', 'lib/runtime-env.ts', 'app/mcp/**', 'tests/public-mcp*', 'tests/research-catalog.test.mjs', 'tests/answer-language.test.mjs', 'tests/photo-placement.test.mjs', '.github/workflows/public-mcp.yml', '.github/workflows/full-test-suite.yml']
 permissions:
   contents: read
 jobs:
@@ -16,5 +16,5 @@ jobs:
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:mcp-public:vercel
-      - run: node --experimental-transform-types --import ./tests/ts-resolver.mjs --test tests/public-mcp.test.mjs tests/public-mcp-package.integration.mjs tests/public-mcp-node.integration.mjs tests/mcp-audit-remote.test.mjs tests/mcp-http-audit.test.mjs tests/mcp-protocol.test.mjs tests/place-answer.test.mjs
+      - run: node --experimental-transform-types --import ./tests/ts-resolver.mjs --test tests/public-mcp.test.mjs tests/public-mcp-package.integration.mjs tests/public-mcp-node.integration.mjs tests/mcp-audit-remote.test.mjs tests/mcp-http-audit.test.mjs tests/mcp-protocol.test.mjs tests/place-answer.test.mjs tests/answer-language.test.mjs tests/photo-placement.test.mjs
       - run: pnpm run typecheck
