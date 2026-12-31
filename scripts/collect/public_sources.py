@@ -268,9 +268,19 @@ def seoulfile():
         files = re.findall(r"""title="([^"]+)" onclick="javascript:downloadFile\('(\d+)'\)""", t)
         print(oa, '파일', files[:5], '이용조건', sorted(set(re.findall(r'(?:공공누리|저작자|출처표시|제\d유형|CC BY)[^<"]{0,40}', t)))[:4])
         if not files:
-            for m in list(re.finditer(r'function (?:doAction|sheetDown|serviceDownload)\w*\(.{0,1500}|<form[^>]*[sS]heet.{0,1500}?</form>', t, re.S))[:6] if oa == SEOUL_OA[0] else []:
-                print(oa, '..', re.sub(r'\s+', ' ', m[0]))
-            print(oa, re.search(r'<meta[^>]*og:title[^>]*', t))
+            if oa == SEOUL_OA[0]:
+                js = [urllib.parse.urljoin('https://data.seoul.go.kr/', u) for u in re.findall(r'<script[^>]+src="([^"]+)"', t)]
+                js = [u for u in js if urllib.parse.urlsplit(u).netloc == 'data.seoul.go.kr' and not re.search(r'jquery|swiper|chart|vendor', u, re.I)]
+                print(oa, js)
+                docs = [('page', t)]
+                for u in js[:25] + [f'https://data.seoul.go.kr/dataList/dataView.do?onepagerow=1000&srvType=S&infId={oa}&serviceKind=1']:
+                    try:
+                        docs.append((u, get(u)))
+                    except SystemExit as e:
+                        print(oa, e)
+                for u, d in docs:
+                    for m in list(re.finditer(r'function doAction\b.{0,1500}|dataView\.do.{0,200}|[^"\'\s]*(?:sheet|csv)[^"\'\s]*download[^"\'\s]*', d, re.S))[:5]:
+                        print(oa, '..', u[-50:], re.sub(r'\s+', ' ', m[0]))
             continue
         url = 'https://datafile.seoul.go.kr/bigfile/iot/inf/nio_download.do?&useCache=false'
         try:
