@@ -11,8 +11,28 @@ async function post<T>(url: string, body: unknown, signal: AbortSignal, token?: 
     headers: {'Content-Type': 'application/json', ...(token ? {Authorization: 'Bearer ' + token} : {})},
     body: JSON.stringify(body), signal,
   });
-  if (!response.ok) throw new Error('Upstream HTTP ' + response.status);
+  if (!response.ok) throw await upstreamError(response);
   return await response.json() as T;
+}
+
+class UpstreamError extends Error {
+  constructor(status: number, readonly code: string, readonly detail: string) { super('Upstream HTTP ' + status); }
+}
+async function upstreamError(response: Response) {
+  const body = await response.json().catch(() => null) as {error?: {message?: unknown; errors?: {reason?: unknown}[]}} | null;
+  const code = body?.error?.errors?.[0]?.reason, detail = body?.error?.message;
+  return new UpstreamError(response.status, typeof code === 'string' && /^[A-Za-z]{1,40}$/.test(code) ? code : '', typeof detail === 'string' ? detail.slice(0, 300) : '');
+}
+/** A fixed code that is safe to return publicly; Google's own message stays in the server log. */
+function failureReason(error: unknown) {
+  if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) return 'timeout';
+  if (error instanceof UpstreamError) {
+    if (error.code === 'bytesBilledLimitExceeded') return 'scan_limit_exceeded';
+    if (error.code === 'invalidQuery') return 'query_rejected';
+    if (/HTTP 40[13]$/.test(error.message)) return 'access_denied';
+  }
+  if (error instanceof Error && error.message === 'Query still running') return 'query_incomplete';
+  return 'query_failed';
 }
 
 type QueryResult = {jobComplete: boolean; jobReference?: {jobId?: string; location?: string}; errors?: unknown[]; rows?: {f: {v: string | null}[]}[]};
@@ -21,40 +41,74 @@ const parameter = (name: string, value: string | number): QueryParameter => ({
   name, parameterType: {type: typeof value === 'number' ? 'INT64' : 'STRING'}, parameterValue: {value: String(value)},
 });
 
-async function queryBigQuery(request: Request, query: string, queryParameters: QueryParameter[], waitForJob = false) {
+type Connection = {project: string; location: string; token: string};
+// Every lookup of one request shares one token exchange. Nothing is kept across requests.
+const connections = new WeakMap<Request, Promise<Connection>>();
+function connect(request: Request) {
   const settings = process.env;
   const subjectToken = request.headers.get('x-vercel-oidc-token');
   const {GCP_PROJECT_ID: project, GCP_PROJECT_NUMBER: number, GCP_WORKLOAD_IDENTITY_POOL_ID: pool,
     GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID: provider, GCP_SERVICE_ACCOUNT_EMAIL: account,
     BIGQUERY_LOCATION: location} = settings;
   if (settings.VERCEL !== '1' || !subjectToken || !project || !number || !pool || !provider || !account || !location) return undefined;
-
-  const signal = AbortSignal.timeout(waitForJob ? 8000 : 5000);
-  const federated = await post<{access_token: string}>('https://sts.googleapis.com/v1/token', {
+  const existing = connections.get(request);
+  if (existing) return existing;
+  const connection = (async () => {
+    const signal = AbortSignal.timeout(5000);
+    const federated = await post<{access_token: string}>('https://sts.googleapis.com/v1/token', {
       audience: '//iam.googleapis.com/projects/' + number + '/locations/global/workloadIdentityPools/' + pool + '/providers/' + provider,
       scope, subjectToken, subjectTokenType: 'urn:ietf:params:oauth:token-type:jwt',
       grantType: 'urn:ietf:params:oauth:grant-type:token-exchange',
       requestedTokenType: 'urn:ietf:params:oauth:token-type:access_token',
     }, signal);
-  const service = await post<{accessToken: string}>(
+    const service = await post<{accessToken: string}>(
       'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/' + encodeURIComponent(account) + ':generateAccessToken',
       {scope: [scope]}, signal, federated.access_token);
-  let result = await post<QueryResult>(
-    'https://bigquery.googleapis.com/bigquery/v2/projects/' + encodeURIComponent(project) + '/queries',
+    return {project, location, token: service.accessToken};
+  })();
+  connections.set(request, connection);
+  return connection;
+}
+const projectUrl = (project: string) => 'https://bigquery.googleapis.com/bigquery/v2/projects/' + encodeURIComponent(project);
+async function read<T>(url: URL | string, token: string, signal: AbortSignal) {
+  const response = await fetch(url, {headers: {Authorization: 'Bearer ' + token}, signal});
+  if (!response.ok) throw await upstreamError(response);
+  return await response.json() as T;
+}
+
+async function queryBigQuery(request: Request, query: string, queryParameters: QueryParameter[], waitForJob = false) {
+  const connection = await connect(request);
+  if (!connection) return undefined;
+  const {project, location, token} = connection;
+  const signal = AbortSignal.timeout(waitForJob ? 12000 : 5000);
+  let result = await post<QueryResult>(projectUrl(project) + '/queries',
     {query, parameterMode: 'NAMED', queryParameters, useLegacySql: false, location,
-      timeoutMs: 3500, maximumBytesBilled: '1000000000'}, signal, service.accessToken,
-  );
+      timeoutMs: 3500, maximumBytesBilled: '1000000000'}, signal, token);
   // BigQuery can answer before a job finishes. Read that same job again; never send the SQL twice.
-  for (let attempt = 0; waitForJob && !result.jobComplete && result.jobReference?.jobId && attempt < 2; attempt++) {
-    const url = new URL('https://bigquery.googleapis.com/bigquery/v2/projects/' + encodeURIComponent(project) + '/queries/' + encodeURIComponent(result.jobReference.jobId));
+  for (let attempt = 0; waitForJob && !result.jobComplete && result.jobReference?.jobId && attempt < 4; attempt++) {
+    const url = new URL(projectUrl(project) + '/queries/' + encodeURIComponent(result.jobReference.jobId));
     url.searchParams.set('location', result.jobReference.location || location);
-    url.searchParams.set('timeoutMs', '1500');
-    const response = await fetch(url, {headers: {Authorization: 'Bearer ' + service.accessToken}, signal});
-    if (!response.ok) throw new Error('Upstream HTTP ' + response.status);
-    result = await response.json() as QueryResult;
+    url.searchParams.set('timeoutMs', '1800');
+    result = await read<QueryResult>(url, token, signal);
   }
-  if (!result.jobComplete || result.errors?.length) throw new Error('Query did not complete');
+  if (!result.jobComplete) throw new Error('Query still running');
+  if (result.errors?.length) throw new Error('Query returned errors');
   return result.rows ?? [];
+}
+
+let viewColumns: {names: Set<string>; expires: number} | undefined;
+/** Column names of the serving view. This is a free metadata read, not a query. */
+async function servingColumns(request: Request) {
+  if (viewColumns && viewColumns.expires > Date.now()) return viewColumns.names;
+  const connection = await connect(request);
+  if (!connection) return undefined;
+  const [project, dataset, table] = view.split('.');
+  const {schema} = await read<{schema?: {fields?: {name: string; type: string; mode?: string}[]}}>(
+    projectUrl(project) + '/datasets/' + dataset + '/tables/' + table + '?fields=schema', connection.token, AbortSignal.timeout(4000));
+  const names = new Set((schema?.fields ?? []).filter(field => field.mode !== 'REPEATED' && !['RECORD', 'STRUCT', 'JSON', 'GEOGRAPHY', 'BYTES'].includes(field.type)).map(field => field.name));
+  if (!names.size) return undefined;
+  viewColumns = {names, expires: Date.now() + 600000};
+  return names;
 }
 
 export async function bigQueryPlaceCandidates(request: Request, address: {roadAddr: string}, limit = 6, offset = 0) {
@@ -91,8 +145,8 @@ const areaRadiusMeters = 150;
 const areaFields = [...fields, 'place_name', 'district', 'legal_dong', 'road_address', 'jibun_address'];
 
 /**
- * Records near a place that the exact road-address lookup cannot find. Columns are read by name from
- * the row's JSON, so a column the serving view lacks simply never matches instead of failing the query.
+ * Records near a place that the exact road-address lookup cannot find. Only the columns this query needs
+ * are scanned, and a column the serving view lacks simply never matches instead of failing the query.
  */
 export async function bigQueryAreaCandidates(request: Request, address: Partial<Address> & {pnu?: string},
   point?: {latitude: number; longitude: number} | null, limit = 6, offset = 0) {
@@ -100,10 +154,12 @@ export async function bigQueryAreaCandidates(request: Request, address: Partial<
   const squashAddress = (value?: string) => squash(value?.replace(/\s*\([^()]*\)\s*$/, '')).replace(/^서울(?:특별시|시)?/, '');
   const district = address.sggNm ?? '', dong = address.emdNm ?? '';
   if (!district || (!dong && !address.bdNm && !point)) return undefined;
-  const column = (name: string) => `JSON_VALUE(TO_JSON_STRING(r), '$.${name}')`;
   const squashed = (name: string) => `REGEXP_REPLACE(NORMALIZE_AND_CASEFOLD(COALESCE(${name}, ''), NFKC), r'\\s+', '')`;
   const squashedAddress = (name: string) => `REGEXP_REPLACE(${squashed(name)}, r'^서울(?:특별시|시)?', '')`;
   try {
+    // Without the column list, read each value from the whole row's JSON: slower, but it needs no metadata access.
+    const columns = await servingColumns(request).catch(() => undefined);
+    const column = (name: string) => !columns ? `JSON_VALUE(TO_JSON_STRING(r), '$.${name}')` : columns.has(name) ? `CAST(r.${name} AS STRING)` : 'CAST(NULL AS STRING)';
     const rows = await queryBigQuery(request, `
       WITH source AS (
         SELECT ${areaFields.map(name => `${column(name)} AS ${name}`).join(', ')},
@@ -155,8 +211,10 @@ export async function bigQueryAreaCandidates(request: Request, address: Partial<
         return areaScopes[matched] ? [{...record, scope: matched, scopeNote: areaScopes[matched], usableAsVerifiedEvidence: false}] : [];
       }),
     };
-  } catch {
-    return {source: 'bigquery', status: 'unavailable', records: [], nextOffset: null};
+  } catch (error) {
+    const reason = failureReason(error);
+    console.error('bigquery_area_failed', reason, error instanceof UpstreamError ? error.code + ' ' + error.detail : '');
+    return {source: 'bigquery', status: 'unavailable', reason, records: [], nextOffset: null};
   }
 }
 

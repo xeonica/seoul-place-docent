@@ -55,10 +55,11 @@ test('repository research no longer mixes 도화동 into 화동',()=>{
 });
 
 const settings={VERCEL:'1',GCP_PROJECT_ID:'p',GCP_PROJECT_NUMBER:'1',GCP_WORKLOAD_IDENTITY_POOL_ID:'pool',GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID:'prov',GCP_SERVICE_ACCOUNT_EMAIL:'reader@example.test',BIGQUERY_LOCATION:'asia-northeast3'};
-async function withBigQuery(answers,run){
+async function withBigQuery(answers,run,schema){
  const saved={...process.env},original=globalThis.fetch,calls=[];Object.assign(process.env,settings);
  globalThis.fetch=async(url,init={})=>{
-  url=String(url);if(url.includes('sts.'))return Response.json({access_token:'a'});if(url.includes('iamcredentials'))return Response.json({accessToken:'b'});
+  url=String(url);if(url.includes('sts.'))return Response.json({access_token:'a'});if(url.includes('iamcredentials')){calls.exchanges=(calls.exchanges||0)+1;return Response.json({accessToken:'b'});}
+  if(url.includes('/tables/'))return schema?Response.json({schema:{fields:schema.map(name=>({name,type:'STRING'}))}}):new Response('',{status:403});
   calls.push({url,method:init.method||'GET',body:init.body?JSON.parse(init.body):null});const answer=answers[Math.min(calls.length,answers.length)-1];
   return answer instanceof Response?answer:Response.json(answer);
  };
@@ -78,9 +79,28 @@ test('BigQuery area search labels scope, waits for a slow job once and keeps the
   assert.equal(calls[0].body.maximumBytesBilled,'1000000000');assert.doesNotMatch(calls[0].body.query,/\b(INSERT|UPDATE|DELETE|CREATE|MERGE|DROP)\b/);
  });
  await withBigQuery([new Response('',{status:500})],async request=>{
-  assert.equal((await bigQueryAreaCandidates(request,address,null)).status,'unavailable');
+  const result=await bigQueryAreaCandidates(request,address,null);assert.equal(result.status,'unavailable');assert.equal(result.reason,'query_failed');
  });
  await withBigQuery([{jobComplete:true,rows:[]}],async(request,calls)=>{
   assert.equal((await bigQueryPlaceCandidates(request,address)).status,'ready');assert.match(calls[0].body.query,/= @road/);
  });
+});
+test('a failed BigQuery area search returns a fixed reason and never the upstream message',async()=>{
+ const failure=(status,reason)=>new Response(JSON.stringify({error:{message:'private detail',errors:[{reason}]}}),{status});
+ for(const [answer,reason] of [[failure(400,'bytesBilledLimitExceeded'),'scan_limit_exceeded'],[failure(400,'invalidQuery'),'query_rejected'],[failure(403,'accessDenied'),'access_denied'],[{jobComplete:false,jobReference:{jobId:'slow'}},'query_incomplete']]){
+  const log=console.error;console.error=()=>{};
+  try{await withBigQuery([answer],async(request,calls)=>{
+   const result=await bigQueryAreaCandidates(request,address,null);assert.equal(result.reason,reason);assert.doesNotMatch(JSON.stringify(result),/private detail/);
+   assert.equal(calls.filter(c=>c.method==='POST').length,1);
+  });}finally{console.error=log;}
+ }
+});
+test('the area search scans only columns the view has, and lookups of one request share one token exchange',async()=>{
+ const columns=['record_id','record_title','source_url','road_address','district'];
+ await withBigQuery([{jobComplete:true,rows:[]}],async(request,calls)=>{
+  await Promise.all([bigQueryAreaCandidates(request,address,null),bigQueryPlaceCandidates(request,address)]);
+  assert.equal(calls.exchanges,1);
+  const sql=calls.map(c=>c.body.query).find(q=>q.includes('same_parcel'));
+  assert.match(sql,/CAST\(r\.district AS STRING\) AS district/);assert.match(sql,/CAST\(NULL AS STRING\) AS pnu/);assert.doesNotMatch(sql,/TO_JSON_STRING/);
+ },columns);
 });
