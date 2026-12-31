@@ -15,8 +15,8 @@ import {IMAGE_RESOURCE_DOMAINS, imageProxyOrigin} from './image-proxy';
 export type GalleryMode = 'off' | 'on' | 'app' | 'skybridge';
 const MODES: readonly GalleryMode[] = ['off', 'on', 'app', 'skybridge'];
 
-export const GALLERY_APP_URI = 'ui://seoul-docent/photo-gallery-v6.html';
-export const GALLERY_SKYBRIDGE_URI = 'ui://seoul-docent/photo-gallery-v6-skybridge.html';
+export const GALLERY_APP_URI = 'ui://seoul-docent/photo-gallery-v7.html';
+export const GALLERY_SKYBRIDGE_URI = 'ui://seoul-docent/photo-gallery-v7-skybridge.html';
 export const GALLERY_APP_MIME = 'text/html;profile=mcp-app';
 export const GALLERY_SKYBRIDGE_MIME = 'text/html+skybridge';
 /**
@@ -159,9 +159,12 @@ function photosFrom(data){
   }
   return null;
 }
+var korean={original:'원문 보기',untitled:'기록 사진',failed:'사진을 불러오지 못했습니다',openSource:'원문에서 사진을 확인해 주세요',empty:'이 장소에 연결된 기록 사진이 없습니다.'};
 function render(data){
   var photos=photosFrom(data);
   if(!photos)return;
+  var given=(data.structuredContent&&data.structuredContent.labels)||data.labels||{},labels={};
+  for(var key in korean)labels[key]=typeof given[key]==='string'?given[key]:korean[key];
   rendered=true;
   gallery.replaceChildren();
   gallery.className=photos.length===1?'single':'';
@@ -175,19 +178,20 @@ function render(data){
     var alts=(Array.isArray(photo.alternateUrls)?photo.alternateUrls:[]).map(https).filter(function(u){return u&&u!==src});
     if(src){
       var img=document.createElement('img');
-      img.alt=String(photo.title||'기록 사진');img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';
-      img.onerror=function(){var next=alts.shift();if(next){img.src=next;return}frame.replaceChildren(text('span','사진을 불러오지 못했습니다'))};
+      img.alt=String(photo.translatedTitle||photo.title||labels.untitled);img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';
+      img.onerror=function(){var next=alts.shift();if(next){img.src=next;return}frame.replaceChildren(text('span',labels.failed))};
       img.onload=notifySize;
       img.src=src;frame.append(img);
-    } else frame.append(text('span','원문에서 사진을 확인해 주세요'));
-    caption.append(text('b',String(photo.title||'기록 사진')));
+    } else frame.append(text('span',labels.openSource));
+    caption.append(text('b',String(photo.translatedTitle||photo.title||labels.untitled)));
+    if(photo.translatedTitle&&photo.title)caption.append(text('span',String(photo.title)));
     var meta=[photo.date,photo.credit].filter(Boolean).map(String).join(' · ');
     if(meta)caption.append(text('span',meta));
-    if(original){var a=text('a','원문 보기');a.href=original;a.target='_blank';a.rel='noopener noreferrer';caption.append(document.createTextNode(' · '),a)}
+    if(original){var a=text('a',labels.original);a.href=original;a.target='_blank';a.rel='noopener noreferrer';caption.append(document.createTextNode(' · '),a)}
     if(photo.relationNote){var sc=text('span',String(photo.relationNote));sc.className='scope';caption.append(sc)}
     figure.append(frame,caption);gallery.append(figure);shown++;
   });
-  if(!shown)gallery.replaceChildren(text('p','이 장소에 연결된 기록 사진이 없습니다.'));
+  if(!shown)gallery.replaceChildren(text('p',labels.empty));
   notifySize();
 }
 /* MCP Apps bridge (JSON-RPC over postMessage to the host frame). */

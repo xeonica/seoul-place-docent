@@ -1,3 +1,4 @@
+import {koreanSearchQuestion} from './answer-language';
 import {DocentTourV2Schema,TOUR_SECTION_IDS,TOUR_SECTION_TITLES,validateDocentTourV2,type DocentTourSection,type DocentTourV2} from './docent-tour-schema';
 import {HistoricalEventSchema,HistoricalPlaceNameSchema} from './historical-records';
 
@@ -13,7 +14,9 @@ const recordRelation=(item:Obj,kind:string)=>{const explicit=rel(item.relationTy
 const photoRelation=(photo:Obj)=>{
  const raw=String(photo.relation_type||photo.relationType||photo.locationRelation||'');
  if(['exact_building','exact_parcel','historical_site','nearby'].includes(raw))return raw;
- if(raw==='neighborhood'||raw==='dong_context'||photo.scope==='dong')return 'dong_context';
+ // A photo of the surroundings, or one whose title merely names the place, is not evidence for this building.
+ if(photo.scope==='nearby'||raw==='nearby_context'||raw==='place_surroundings')return 'nearby';
+ if(raw==='neighborhood'||raw==='dong_context'||raw==='place_name_match'||photo.scope==='dong')return 'dong_context';
  if(raw==='district'||raw==='district_context'||photo.scope==='district')return 'district_context';
  return 'unknown';
 };
@@ -45,7 +48,7 @@ const dateOrder=(v:unknown)=>{const m=String(v||'').match(/(?:18|19|20)\d{2}/);r
 const scopesSameAsPlace=(value:string)=>DIRECT_SCOPES.includes(value);
 
 function requestScope(question:string,questionType:string):'comprehensive_tour'|'focused_question'{
- const q=normalized(question);
+ const q=normalized(koreanSearchQuestion(question));
  if(!q)return 'comprehensive_tour';
  if(/(?:언제|몇\s*년|연도|무슨\s*뜻|무슨\s*이름|이름의\s*유래|사진만|옛\s*사진만|영상만|영상의\s*내용|몇\s*층|주용도)/.test(q))return 'focused_question';
  if(['사진 찾기','지명 유래'].includes(questionType))return 'focused_question';

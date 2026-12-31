@@ -33,6 +33,17 @@ test('multiple current rows with the same visible identity are not selected arbi
  const {context}=await scenario({current:[currentRow,{...currentRow,mgmBldrgstPk:'SECOND-LEDGER-PK',dongNm:'102동'}],currentTotal:2});assert.equal(context.diagnostics.current.status,'identity_ambiguous');assert.deepEqual(context.records,[]);
 });
 
+test('the only register at a road address identifies the building even when its name differs',async()=>{
+ const other={...currentRow,mgmBldrgstPk:'OTHER-ROAD-PK',bldNm:'옆 건물',newPlatPlc:'서울특별시 성동구 마장로42길 18'};
+ const {context}=await scenario({current:[{...currentRow,bldNm:'마장빌딩'},other],currentTotal:2});
+ assert.equal(context.diagnostics.current.status,'ready');assert.equal(context.records[0].ledgerPk,'CURRENT-LEDGER-PK');
+ assert.equal(context.records[0].matchBasis,'only_register_at_road_address');assert.equal(context.records[0].addressBookName,'세림아파트');assert.equal(context.records[0].name,'마장빌딩');
+ // A row on the parcel with no road address might be this building too, so nothing is chosen.
+ const unknown=await scenario({current:[{...currentRow,bldNm:'마장빌딩'},{...other,newPlatPlc:''}],currentTotal:2});
+ assert.equal(unknown.context.diagnostics.current.status,'identity_ambiguous');assert.equal(unknown.context.records.length,0);
+ const none=await scenario({current:[other],currentTotal:1});assert.equal(none.context.records.length,0);
+});
+
 test('closed ledger preserves administrative closure type and date; missing schema is not no_records',()=>{
  const row={sigunguCd:'11140',bjdongCd:'10300',platGbCd:'0',bun:'0031',ji:'0000',mgmBldrgstPk:'closed-1',bldNm:'과거 대장',shtGbCd:'4',shtGbCdNm:'합병에 의한 폐쇄',shtDay:'20010101'};
  const result=normalizeClosedBuildings({response:{header:{resultCode:'00'},body:{items:{item:row},totalCount:1}}},seoulCityAddress);

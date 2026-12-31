@@ -17,6 +17,12 @@ test('Node reads runtime settings and leaves absent storage unconfigured',()=>{
  assert.equal(isArchiveAdmin(request,env),false);
  assert.equal(isArchiveAdmin(new Request(request,{headers:{'x-archive-admin':'admin-token'}}),env),true);
 });
+test('Node also reads the names the hosting settings use for the archive keys',()=>{
+ const env=createNodeEnv({NATIONAL_ARCHIVES_GW_API_KEY:'hosted',SEOUL_ARCHIVES_PHOTO_API_KEY:'photos'});
+ assert.equal(env.NATIONAL_ARCHIVES_API_KEY,'hosted');assert.equal(env.SEOUL_PHOTOS_API_KEY,'photos');
+ assert.equal(createNodeEnv({NATIONAL_ARCHIVES_API_KEY:'own',NATIONAL_ARCHIVES_GW_API_KEY:'hosted'}).NATIONAL_ARCHIVES_API_KEY,'own');
+ assert.equal(createNodeEnv({}).NATIONAL_ARCHIVES_API_KEY,undefined);
+});
 test('Node creates existing D1 and R2 bindings only when fully configured',()=>{
  const env=createNodeEnv({CLOUDFLARE_ACCOUNT_ID:'account',CLOUDFLARE_D1_DATABASE_ID:'database',CLOUDFLARE_D1_API_TOKEN:'token',R2_BUCKET_NAME:'bucket',R2_ACCESS_KEY_ID:'access',R2_SECRET_ACCESS_KEY:'secret'});
  assert.equal(env.DB,env.DB);assert.equal(typeof env.DB.prepare,'function');assert.equal(env.BUCKET,env.BUCKET);assert.equal(typeof env.BUCKET.get,'function');

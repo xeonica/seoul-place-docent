@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {imageProxyOrigin, isAllowedImageUrl, toProxyUrl} from './image-proxy';
+import {cardLabels} from './answer-language';
 import type {McpTool, McpToolResult} from './mcp-protocol';
 
 /**
@@ -19,6 +20,7 @@ const text = (max: number) => z.string().trim().min(1).max(max);
 const photoSchema = z.object({
   imageUrl: text(2000),
   title: text(200),
+  translatedTitle: z.string().trim().max(200).optional(),
   sourceUrl: text(2000),
   date: z.string().trim().max(60).optional(),
   credit: z.string().trim().max(200).optional(),
@@ -26,7 +28,7 @@ const photoSchema = z.object({
   relationNote: z.string().trim().max(300).optional(),
   evidenceId: z.string().trim().max(200).optional(),
 }).strict();
-const inputSchema = z.object({photos: z.array(photoSchema).min(1).max(MAX_PHOTOS)}).strict();
+const inputSchema = z.object({photos: z.array(photoSchema).min(1).max(MAX_PHOTOS), language: z.string().trim().max(35).optional()}).strict();
 
 export const showPlacePhotosTool: McpTool = {
   name: SHOW_PLACE_PHOTOS,
@@ -41,6 +43,7 @@ export const showPlacePhotosTool: McpTool = {
           properties: {
             imageUrl: {type: 'string', maxLength: 2000},
             title: {type: 'string', maxLength: 200},
+            translatedTitle: {type: 'string', maxLength: 200, description: '한국어가 아닌 언어로 해설할 때 번역한 제목. title은 원문 그대로 둡니다'},
             sourceUrl: {type: 'string', maxLength: 2000},
             date: {type: 'string', maxLength: 60},
             credit: {type: 'string', maxLength: 200},
@@ -52,6 +55,7 @@ export const showPlacePhotosTool: McpTool = {
           additionalProperties: false,
         },
       },
+      language: {type: 'string', maxLength: 35, description: '해설 언어 코드(예: en, ja, zh-Hans, vi). 카드의 안내 문구를 그 언어로 보여 줍니다'},
     },
     required: ['photos'],
     additionalProperties: false,
@@ -76,7 +80,8 @@ function httpsUrl(value: string): string | null {
 }
 
 export function showPlacePhotos(args: Record<string, unknown>): McpToolResult {
-  const {photos} = inputSchema.parse(args);
+  const {photos, language} = inputSchema.parse(args);
+  const labels = cardLabels(language);
   const accepted = [];
   const rejected: string[] = [];
   for (const photo of photos) {
@@ -98,6 +103,6 @@ export function showPlacePhotos(args: Record<string, unknown>): McpToolResult {
   ].filter(Boolean);
   return {
     content: [{type: 'text', text: lines.join('\n')}],
-    structuredContent: {photos: accepted, rejected: rejected.length},
+    structuredContent: {photos: accepted, rejected: rejected.length, ...(labels ? {labels} : {})},
   };
 }
