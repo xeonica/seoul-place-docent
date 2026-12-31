@@ -256,16 +256,17 @@ SEOUL_OA = 'OA-13092 OA-22843 OA-22391 OA-22392 OA-15005 OA-12036'.split()
 def seoulinfo():
     # 열린데이터광장 데이터 화면에서 내려받기 방식을 확인 (파일은 받지 않음)
     for oa in SEOUL_OA:
-        for kind in 'SF':
+        for kind in 'F':
             try:
                 t = html.unescape(get(f'https://data.seoul.go.kr/dataList/{oa}/{kind}/1/datasetView.do'))
             except SystemExit as e:
                 print(oa, kind, e)
                 continue
-            name = re.sub(r'\s+', ' ', (re.search(r'<title>(.*?)</title>', t, re.S) or ['', ''])[1])
+            name = re.sub(r'\s+', ' ', (re.search(r'<meta[^>]*og:title[^>]*content="([^"]*)', t) or ['', ''])[1])
             print(oa, kind, len(t), name, re.findall(r'이용허락조건.{0,300}?(?:제\s*\d\s*유형|저작자\S*)', t, re.S)[:1])
-            for m in list(re.finditer(r'download\w*\.do|downloadFile\(|<input type="hidden"[^>]*name="(?:infId|srvType|seq|infSeq|serviceKind)[^>]*>', t))[:8]:
-                print(oa, kind, '..', re.sub(r'\s+', ' ', t[max(0, m.start() - 120):m.end() + 120]))
+            pats = r"downloadFile\(\s*['\"]?\d+|\w*[Cc]sv\w*\(|다운로드 ?받|공공누리|저작자표시|\.(?:csv|xlsx?|zip)\b"
+            for m in list(re.finditer(pats, t))[:14]:
+                print(oa, kind, '..', re.sub(r'\s+', ' ', t[max(0, m.start() - 60):m.end() + 160]))
 
 
 def seoul(name):
