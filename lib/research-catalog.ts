@@ -1,5 +1,6 @@
 import raw from '../data/research-catalog.json';
 import {classifyPlaceMatch} from './place-linking';
+import {mentionsDong,namesOtherDistrict} from './place-mentions';
 type Observation={file:string;line:number;recordId:string;originalUrl:string;title:string;institution:string;mediaType:string;date:string;district:string;location:string;scope:string;relation:string;reviewStatus:string;rights:string;checkedAt:string;description:string;notes:string;permissions:{display:string;thumbnail:string;embed:string};relations:{relation_type:string;relation_evidence:string;link_review_status:string;place:{place_name:string;district:string;legal_dong:string;location_review_status:string}|null}[]};
 type RecordItem={id:string;sourceUrl:string;observations:Observation[]};
 const catalog=raw as unknown as {meta:typeof raw.meta;items:RecordItem[]};
@@ -13,14 +14,18 @@ export type ResearchSearch={query?:string;district?:string;offset?:number;limit?
 /** All results are metadata candidates. No rights or exact-site approval is inferred. */
 export function searchResearchRecords(input:ResearchSearch={}){
  const words=(input.query||'').normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean).map(norm);
- const localTerms=[input.dong,input.placeName].filter((x):x is string=>!!x&&x.length>=2).map(norm);
+ const dong=input.dong&&input.dong.length>=2?input.dong:'',place=input.placeName&&input.placeName.length>=2?norm(input.placeName):'';
  const offset=Math.max(0,Math.floor(input.offset||0)),limit=Math.min(12,Math.max(1,Math.floor(input.limit||6)));
  const hits=catalog.items.flatMap(record=>{
   const matched=record.observations.filter(o=>{
    if(words.length&&!words.every(t=>norm(searchable(o)).includes(t)))return false;
    if(!input.dong&&input.district&&o.district!==input.district&&!o.relations.some(r=>r.place?.district===input.district))return false;
    if(input.dong&&input.district&&o.district&&o.district!==input.district&&/^[가-힣]+구$/.test(o.district))return false;
-   if(localTerms.length&&!localTerms.some(t=>norm(spatial(o)+' '+o.title).includes(t)))return false;
+   if(dong||place){
+    const text=`${o.title} | ${spatial(o)}`;
+    if(!(dong&&mentionsDong(text,dong))&&!(place&&norm(text).includes(place)))return false;
+    if(input.district&&o.district!==input.district&&namesOtherDistrict(text,input.district))return false;
+   }
    return true;
   });
   return matched.length?[{record,matched}]:[];
