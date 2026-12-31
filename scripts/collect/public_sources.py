@@ -161,32 +161,32 @@ def kowiki():
     save('kowiki', 'all', parse_kowiki(get(base + 'geo_tags.sql.gz', raw=True), get(base + 'page.sql.gz', raw=True)))
 
 
-DATAGOKR = '15052362 15052359 15122380 15134920 15122771 15094713 15021147 15052363 15120814'.split()
+DATAGOKR = '15052362 15122380 15134920 15122771 15052363'.split()
 
 
 def datagokr():
+    # 화면의 '다운로드' 단추와 같은 순서: 파일 번호를 묻고, 그 번호로 받음. 로그인이 필요한 파일은 받지 않음
     os.makedirs(OUT, exist_ok=True)
+    host = 'https://www.data.go.kr'
     for i in DATAGOKR:
-        page_url = f'https://www.data.go.kr/data/{i}/fileData.do'
         try:
-            text = html.unescape(get(page_url)).replace('\\/', '/')
-        except SystemExit as e:
-            print(i, e)
+            text = html.unescape(get(f'{host}/data/{i}/fileData.do'))
+            uddi = re.search(r'name="publicDataDetailPk" value="(uddi:[\w-]+)"', text)[1]
+            for m in list(re.finditer(r'바로가기|외부 ?링크|data\.seoul\.go\.kr/\S+|OA-\d+', text))[:6]:
+                print(i, '..', re.sub(r'\s+', ' ', text[max(0, m.start() - 150):m.end() + 60]))
+            ans = get(f'{host}/tcs/dss/selectFileDataDownload.do?publicDataPk={i}&publicDataDetailPk={uddi}')
+            print(i, 'ans', re.sub(r'\s+', ' ', ans)[:400])
+            j = json.loads(ans)
+            fid = str(j.get('atchFileId') or '')
+            if not re.fullmatch(r'\w+', fid):
+                continue
+            body = get(f"{host}/cmm/cmm/fileDownload.do?atchFileId={fid}&fileDetailSn={int(j.get('fileDetailSn') or 1)}&insertDataPrcus=N", raw=True)
+        except (SystemExit, ValueError, TypeError) as e:
+            print(i, '받지 못함', e)
             continue
-        name = (re.search(r'<title>\s*(.*?)\s*</title>', text, re.S) or ['', ''])[1]
-        link = re.search(r'https://www\.data\.go\.kr/cmm/cmm/fileDownload\.do\?[\w=&%.-]+', text)
-        terms = re.search(r'이용허락범위.{0,400}', re.sub(r'<[^>]+>|\s+', ' ', text))
-        info = dict(id=i, title=name, page=page_url, terms=terms[0][:200] if terms else '', size=0)
-        if not link:
-            print(i, '파일 주소를 찾지 못함:', [text[max(0, m.start() - 80):m.end() + 120] for m in re.finditer(r'atchFileId|fileDownload|uddi:', text)][:6])
-        else:
-            body = get(link[0], raw=True)
-            info['size'] = len(body)
-            if len(body) < 30_000_000:
-                open(f'{OUT}/{i}.bin', 'wb').write(body)
-        with open(f'{OUT}/index.ndjson', 'a', encoding='utf-8') as f:
-            f.write(json.dumps(info, ensure_ascii=False) + '\n')
-        print(i, name[:60], info['size'], info['terms'][:80])
+        print(i, len(body), '바이트')
+        if len(body) < 30_000_000:
+            open(f'{OUT}/{i}.bin', 'wb').write(body)
 
 
 def seoul(name):
