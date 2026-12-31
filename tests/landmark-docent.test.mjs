@@ -24,7 +24,9 @@ test('a bridge without a road address builds a seven-part tour from research rec
   assert.ok(sceneSources.length > 0);
   assert.ok(sceneSources.every(source => source.sourceUrl && source.institution));
   const instructions = docentTourInstructions(tour);
-  assert.match(instructions, /도입부.*1부.*7부/s);
+  assert.match(instructions, /자료 탐색용 구조/);
+  assert.match(instructions, /자료 없는 부는 생략/);
+  assert.doesNotMatch(instructions, /자료가 없는 부도 생략하지 말고/);
   assert.match(instructions, /검토 전 자료로 해설에 사용할 수 있습니다/);
   assert.doesNotMatch(instructions, /확정 사실로 쓰지 마세요/);
 });
