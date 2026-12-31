@@ -233,13 +233,24 @@ def kowiki():
 DATAGOKR = '15052362 15122380 15134920 15122771 15052363'.split()
 
 
-def datagokr():
+# 2026-12-31 이름 찾기에서 고른 서울 역사·장소 파일 (개인 이름이 있을 수 있는 시민제안 목록은 뺌)
+DATAGOKR2 = ('15032299 15036739 15040337 15044236 15044258 15051813 15051834 15061298 15071486 15071907 15071909 15083760 15083933 15083935 '
+             '15099074 15099076 15099090 15099124 15099136 15099137 15099172 15099176 15099181 15099190 15099258 15099299 15099612 15103089 '
+             '15109189 15111281 15111289 15115394 15115399 15119332 15122378 15125693 15125711 15125734 15125735 15125822 15125828 15133277 '
+             '15134262 15134339 15134702 15134917 15134936 15134940 15136724 15136836 15145646 15146090 15146124 15146150 15146168 15147573 '
+             '15148755 15153881 15154792 15155298 15157887 15167280 15167298 15167314 15167792 15167866 15177204 15177336 15178578').split()
+
+
+def datagokr(part=None):
     # 화면의 '다운로드' 단추와 같은 순서: 파일 번호를 묻고, 그 번호로 받음. 로그인이 필요한 파일은 받지 않음
     os.makedirs(OUT, exist_ok=True)
     host = 'https://www.data.go.kr'
-    for i in DATAGOKR:
+    k, n = map(int, (part or '0/1').split('/'))
+    for i in (DATAGOKR2 if part else DATAGOKR)[k::n]:
         try:
             text = html.unescape(get(f'{host}/data/{i}/fileData.do'))
+            plain = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>|<!--.*?-->', ' ', text))
+            print('@@dgmeta', i, (re.search(r'<title>([^<]*)', text) or ['', ''])[1].strip()[:80], '|', [plain[m.start():m.start() + 70] for m in list(re.finditer('이용허락범위|전체 행|제공형태', plain))[:4]])
             uddi = re.search(r'name="publicDataDetailPk" value="(uddi:[\w-]+)"', text)[1]
             ans = get(f'{host}/tcs/dss/selectFileDataDownload.do?publicDataPk={i}&publicDataDetailPk={uddi}')
             j = json.loads(ans)
@@ -250,8 +261,10 @@ def datagokr():
         except (SystemExit, ValueError, TypeError) as e:
             print(i, '받지 못함', e)
             continue
-        print(i, len(body), '바이트')
-        if len(body) < 30_000_000:
+        print('@@dgmeta', i, len(body), '바이트', body[:4])
+        if body[:2] == b'PK' and len(body) < 2_000_000:
+            open(f'{OUT}/{i}.b64', 'wb').write(base64.encodebytes(body))
+        elif len(body) < (6_000_000 if part else 30_000_000):
             open(f'{OUT}/{i}.bin', 'wb').write(body)
 
 
@@ -656,6 +669,8 @@ if __name__ == '__main__':
         wiki(a.lang)
     elif a.source == 'datagokrsearch':
         datagokrsearch(a.part)
+    elif a.source == 'datagokr' and a.part != '0/1':
+        datagokr(a.part)
     else:
         {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr, 'seoulsearch': seoulsearch, 'probe': probe, 'osm': osm, 'commons': commons, 'wikidata': wikidata}[a.source]()
     if a.show and os.path.isdir(OUT):
