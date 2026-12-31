@@ -86,7 +86,7 @@ const tools: McpTool[] = [
       properties: {
         token: {type: 'string', minLength: 1, maxLength: 6000},
         query: {type: 'string', minLength: 2, maxLength: 100, description: 'GitHub 조사자료 키워드 검색'},
-        district: {type: 'string', minLength: 2, maxLength: 20, description: '조사자료 자치구 메타데이터 필터'},
+        district: {type: 'string', minLength: 2, maxLength: 20, description: '조사자료 자치구 필터. query와 함께 넣으면 그 구의 사진·기사 목록에서도 동 이름이나 장소 이름으로 찾습니다'},
         offset: {type: 'integer', minimum: 0, maximum: 10000, default: 0},
         limit: {type: 'integer', minimum: 1, maximum: 12, default: 6},
       },
@@ -197,8 +197,8 @@ async function execute(request: Request, name: string, args: Record<string, unkn
           const [bigQueryGitHubResearch,hansungArchive] = await Promise.all([
             bigQueryGitHubCandidates(request,input), bigQueryHansungArchive(request,input),
           ]);
-          const districtArchive = input.district && (input.dong || input.placeName)
-            ? await searchDistrictArchive({district:input.district,dong:input.dong,placeName:input.placeName},input) : undefined;
+          const districtArchive = input.district && input.query
+            ? await searchDistrictArchive({district:input.district,...(/^[가-힣]+(?:\d*동|\d가)$/.test(input.query) ? {dong:input.query} : {placeName:input.query})},{limit:input.limit,offset:input.offset}) : undefined;
           return textResult({...searchResearchRecords(input),districtArchive,bigQueryGitHubResearch,hansungArchive});
         }
         const address = await verifyAddress(input.token, env);

@@ -51,6 +51,10 @@ test('public MCP exposes query search on existing history tool and includes cata
  const schema=schemas.get('get_place_history');assert.ok(schema.properties.query);assert.ok(schema.anyOf.some(v=>v.required.includes('query')));
  const response=await (await app.fetch(request('tools/call',{name:'get_place_history',arguments:{query:'정독도서관',limit:2}}))).json();
  assert.ok(!response.result.isError);const data=JSON.parse(response.result.content[0].text);assert.ok(data.total>0);assert.equal(data.records.length,2);
+ const byDistrict=async(query,district)=>JSON.parse((await (await app.fetch(request('tools/call',{name:'get_place_history',arguments:{query,district,limit:2}}))).json()).result.content[0].text).districtArchive;
+ const dong=await byDistrict('창천동','서대문구');assert.ok(dong.counts.neighborhood>40);assert.equal(dong.photos.length,2);
+ const named=await byDistrict('세운상가','종로구');assert.ok(named.counts.same_name>10);assert.equal(named.counts.neighborhood,undefined);
+ assert.equal(data.districtArchive,undefined);
  const invalid=await (await app.fetch(request('tools/call',{name:'get_place_history',arguments:{}}))).json();assert.equal(invalid.result.isError,true);
  const health=await (await app.fetch(new Request('https://test.example/health'))).json();assert.equal(health.researchCatalog.contentSha256,researchCatalogStatus.contentSha256);
 });
