@@ -1,4 +1,4 @@
-import {photoResearchBundle} from './photo-research-data';
+import {photoResearchBundle as collectedPhotos} from './photo-research-data';
 import raw from '../data/document-research/bundle.json';
 import manualPhotos from '../data/manual-photos.json';
 import archivePhotos from '../data/seoul-archives/photos.json';
@@ -11,10 +11,15 @@ import type {DocumentBundle} from './document-research';
 import {ServiceError} from './providers';
 import {photoResearchCredit,photoResearchImageCandidates,photoResearchThumbnail,type PhotoResearchItem} from './photo-research';
 import {imageProxyOrigin,toProxyUrl} from './image-proxy';
-import {createPhotoPlacement,placementNote,spansDistricts,titleNamesPlace,type PhotoPlacement} from './photo-placement';
+import {createPhotoPlacement,placementNote,spansDistricts,titleContradictsCaption,titleNamesPlace,type PhotoPlacement} from './photo-placement';
 const documents=raw as unknown as DocumentBundle;
 // Team-registered photos plus the pre-collected 서울기록원 index (scripts/harvest-seoul-archives.mjs → build-seoul-archives-photos.mjs).
-const manual=[...manualPhotoItems(manualPhotos),...manualPhotoItems(archivePhotos,'seoul-archives'),...manualPhotoItems(museumPhotos,'seoul-museum'),...manualPhotoItems(seongbukPhotos,'seongbuk')];
+const registered=[...manualPhotoItems(manualPhotos),...manualPhotoItems(archivePhotos,'seoul-archives'),...manualPhotoItems(museumPhotos,'seoul-museum'),...manualPhotoItems(seongbukPhotos,'seongbuk')];
+const misnamed=(item:PhotoResearchItem)=>item.recordType==='visual'&&titleContradictsCaption(item.values['자료명']||'',item.values['내용설명']||'');
+const photoResearchBundle={...collectedPhotos,items:collectedPhotos.items.filter(item=>!misnamed(item))};
+const manual=registered.filter(item=>!misnamed(item));
+/** Original pages of the photos left out above, so the link-only references leave them out as well. */
+export const misnamedPhotoSources:ReadonlySet<string>=new Set([...collectedPhotos.items,...registered].filter(misnamed).map(item=>item.sourceUrl||'').filter(Boolean));
 const placePhoto=createPhotoPlacement(documents.targets.filter(t=>t.level==='법정동').map(t=>({district:t.district,dong:t.name})));
 /** Every record of the dong (for the MCP answer tool, which picks its own evidence). */
 export function getFullDocentStory(district:string,dong:string){

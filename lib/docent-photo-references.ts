@@ -19,6 +19,8 @@ export type DocentPhotoReference={
 /** Keep named photo pages visible even when no image URL or reuse permission is available. */
 export function collectDocentPhotoReferences(input:{
  placeName:string;districtArchive?:unknown;bigQueryAreaResearch?:unknown;
+ /** Original pages whose title and caption name different places. */
+ excludeSources?:ReadonlySet<string>;
 }):DocentPhotoReference[]{
  if(!input.placeName.trim())return [];
  const district=rows(obj(input.districtArchive).photos).map(row=>({
@@ -35,7 +37,7 @@ export function collectDocentPhotoReferences(input:{
  }));
  const seen=new Set<string>();
  return [...district,...area].flatMap(row=>{
-  if(!row.id||!row.sourceUrl||!mentionsPlaceName(row.names,input.placeName))return [];
+  if(!row.id||!row.sourceUrl||input.excludeSources?.has(row.sourceUrl)||!mentionsPlaceName(row.names,input.placeName))return [];
   const key=new URL(row.sourceUrl);key.hash='';
   if(seen.has(key.href))return [];
   seen.add(key.href);

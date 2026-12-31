@@ -93,3 +93,20 @@ export function titleNamesPlace(title:string,name:string,district=''):'place'|'a
 }
 /** Bridges, rivers and tunnels span several 동, so their photos may be filed under any of them. */
 export const spansDistricts=(name:string)=>wide.test(normalize(name).replace(/\s+/g,''));
+
+/** 한강 bridges with the names they have carried, so 서울대교 (1970~84) and 마포대교 count as one bridge. */
+const bridges=[['행주대교','신행주대교'],['방화대교'],['가양대교'],['월드컵대교'],['성산대교'],['양화대교','제2한강교'],['서강대교'],['마포대교','서울대교'],['원효대교'],['한강대교','제1한강교'],['동작대교'],['반포대교'],['한남대교','제3한강교'],['동호대교'],['성수대교'],['영동대교'],['청담대교'],['잠실대교'],['올림픽대교'],['천호대교'],['강동대교'],['광진교']];
+const bridgePattern=(names:string[])=>names.map(name=>[...name].join('\\s*')).join('|');
+// Only "성산대교 공사현장 모습" says what the photo shows. 영동대교 남단에서 바라본, 광진교가 노후하여 are background.
+const bridgeRules=bridges.map(names=>({named:new RegExp(bridgePattern(names),'u'),shown:new RegExp(`(?:${bridgePattern(names)})\\s*(?:의\\s*)?(?:공사|건설|가설|기공|착공|준공|개통|전경|야경|모습|현장|상판|붕괴|복구)`,'u')}));
+/**
+ * The title says 성수대교 but the caption describes building 성산대교. One of the two is wrong and we cannot tell
+ * which bridge is in the picture, so such a photo is left out. Only the caption's first sentence counts: later ones give background.
+ */
+export function titleContradictsCaption(title:string,description:string){
+ const heading=normalize(title),caption=normalize(description);
+ const titled=bridgeRules.filter(rule=>rule.named.test(heading));
+ if(!titled.length||titled.some(rule=>rule.named.test(caption)))return false;
+ const first=caption.split(/(?<=[.!?。])\s+/)[0]||'';
+ return bridgeRules.some(rule=>rule.shown.test(first));
+}
