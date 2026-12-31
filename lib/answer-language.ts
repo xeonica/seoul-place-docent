@@ -180,6 +180,7 @@ export function languageInstructions(language: AnswerLanguage): string {
   return `[답변 언어] ${language.name}(${language.code})로 제목·본문·캡션·출처 설명을 모두 쓰세요.${language.source === 'question' ? ' 질문에서 짐작한 언어이니 사용자가 실제로 쓴 언어와 다르면 사용자의 언어를 따르세요.' : ''}
 - 이 도구가 준 한국어 기록은 뜻을 옮겨 쓰되 연도·수치·불확실하다는 표현을 바꾸지 말고, 번역문을 원문 인용처럼 쓰지 마세요.
 - 장소·사람·기관 이름은 처음 나올 때 “통용 표기(한국어 원명)”로 적고, 공식 외국어 이름을 모르면 로마자로 옮기세요. 기록물 제목은 번역한 제목 뒤에 한국어 원제를 남기세요.
+- 번역문처럼 옮기지 말고, 그 언어의 안내자가 관람객에게 말하는 자연스러운 구어로 쓰세요. 지침의 한국어 예문은 말투만 참고하세요.
 - 전차·시민아파트·우시장처럼 낯선 말은 한 구절로 풀어 주세요. 도로명주소는 한국어 원문도 함께 적어 지도에서 찾을 수 있게 하세요.
 - ${ready ? 'visuals.photos의 relationNote는 이미 이 언어로 되어 있습니다.' : 'visuals.photos의 relationNote는 영어입니다. 이 언어로 옮겨 쓰세요.'} show_place_photos를 부를 때 language에 ${language.code}를, 각 사진의 translatedTitle에 번역한 제목을 넣으세요. title은 원문 그대로 두세요.`;
 }
