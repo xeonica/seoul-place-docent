@@ -257,17 +257,40 @@ SEOUL_OA = 'OA-15446 OA-15447 OA-22128 OA-22132 OA-12036 OA-13092 OA-22843'.spli
 def sheet_rows(text):
     # 표 화면의 응답은 이름에 따옴표가 없는 JSON 꼴이라 이름:"값" 짝으로 읽음
     rows = []
-    for m in re.finditer(r'\{((?:\w+:(?:"(?:[^"\\]|\\.)*"|[^",{}\[\]]*),?)+)\}', text[text.index('list:'):], re.S):
-        r = {}
-        for k, q, v in re.findall(r'(\w+):(?:"((?:[^"\\]|\\.)*)"|([^",]*))', m[1], re.S):
-            r[k] = re.sub(r'\\(.)', lambda x: {'n': '\n', 't': ' ', 'r': ''}.get(x[1], x[1]), q or v)
-        rows.append(r)
+    for m in re.finditer(r'(\{)|(\w+):(?:"((?:[^"\\]|\\.)*)"|([^",{}\[\]]*))', text[text.index('list:') + 5:], re.S):
+        if m[1]:
+            rows.append({})
+        elif rows:
+            rows[-1][m[2]] = re.sub(r'\\(.)', lambda x: {'n': '\n', 't': ' ', 'r': ''}.get(x[1], x[1]), m[3] if m[3] is not None else m[4])
+    rows = [r for r in rows if r]
     return rows
 
 
-def seoulsheet():
+def seoulfile(oa, t):
+    # 파일 목록의 내려받기 단추와 같은 요청. 가장 새 파일 하나만 받음
+    form = re.search(r'<form name="frmFile".*?</form>', t, re.S)
+    inf = (re.search(r'name="infSeq" value="(\d*)"', form[0] if form else '') or ['', ''])[1]
+    files = re.findall(r"""title="([^"]+)" onclick="javascript:downloadFile\('(\d+)'\)""", t)
+    print(oa, '파일', files[:5])
+    url = 'https://datafile.seoul.go.kr/bigfile/iot/inf/nio_download.do?&useCache=false'
+    if not files or not allowed(url):
+        return
+    time.sleep(WAIT)
+    data = urllib.parse.urlencode(dict(infId=oa, seqNo='', seq=files[0][1], infSeq=inf)).encode()
+    try:
+        body = urllib.request.urlopen(urllib.request.Request(url, data, {'User-Agent': UA}), timeout=60).read()
+    except OSError as e:
+        print(oa, '받지 못함', e)
+        return
+    print(oa, len(body), '바이트')
+    if 0 < len(body) < 6_000_000:
+        os.makedirs(OUT, exist_ok=True)
+        open(f'{OUT}/{oa}.b64', 'wb').write(base64.encodebytes(body))
+
+
+def seoulsheet(only=None):
     # 열린데이터광장 데이터 화면의 표(로그인·인증키 없이 누구나 보는 화면)를 천 줄씩 읽음
-    for oa in SEOUL_OA:
+    for oa in re.findall(r'OA-\d+', only or '') or SEOUL_OA:
         try:
             t = html.unescape(get(f'https://data.seoul.go.kr/dataList/{oa}/S/1/datasetView.do'))
             name = (re.search(r'og:title" content="([^"]*)', t) or ['', ''])[1]
@@ -280,6 +303,7 @@ def seoulsheet():
                 rows = sheet_rows(v) if 'list:' in v else []
                 if not rows:
                     print(oa, '빈 응답', re.sub(r'\s+', ' ', v)[:200])
+                    seoulfile(oa, t)
                     break
                 save(oa, str(page), [dict(dataset=name, raw=r) for r in rows])
                 got += len(rows)
@@ -328,7 +352,10 @@ if __name__ == '__main__':
     ap.add_argument('--dataset')
     ap.add_argument('--show', action='store_true', help='받은 목록을 실행 기록에도 적기')
     a = ap.parse_args()
-    {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr, 'seoulsheet': seoulsheet, 'seoulsearch': seoulsearch}[a.source]() if a.source != 'seoul' else seoul(a.dataset)
+    if a.source in ('seoul', 'seoulsheet'):
+        {'seoul': seoul, 'seoulsheet': seoulsheet}[a.source](a.dataset)
+    else:
+        {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr, 'seoulsearch': seoulsearch}[a.source]()
     if a.show and os.path.isdir(OUT):
         for n in sorted(os.listdir(OUT)):
             if n.endswith(('.ndjson', '.b64')):
