@@ -1,0 +1,41 @@
+name: Collect public place metadata
+
+# 공개 목록 정보만 받아 실행 결과(artifact)로 남깁니다. 저장소에 커밋하거나 BigQuery에 올리지 않습니다.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/docent-collect]
+    paths:
+      - ".github/workflows/collect-public-sources.yml"
+      - "scripts/collect/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collect-public-sources
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [khs, wikidata]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -u scripts/collect/public_sources.py ${{ matrix.source }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.source }}
+          path: out/
+          if-no-files-found: ignore
+          retention-days: 7
