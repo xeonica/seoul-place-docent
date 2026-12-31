@@ -254,48 +254,55 @@ def datagokr():
 SEOUL_OA = 'OA-15446 OA-15447 OA-22128 OA-22132 OA-12036 OA-13092 OA-22843'.split()
 
 
-def seoulfile():
-    # 열린데이터광장 파일 목록의 내려받기 단추와 같은 요청. 로그인·인증키 없이 공개된 파일만, 종류마다 가장 새 파일 하나
-    os.makedirs(OUT, exist_ok=True)
+def sheet_rows(text):
+    # 표 화면의 응답은 이름에 따옴표가 없는 JSON 꼴이라 이름:"값" 짝으로 읽음
+    rows = []
+    for m in re.finditer(r'\{((?:\w+:(?:"(?:[^"\\]|\\.)*"|[^",{}\[\]]*),?)+)\}', text[text.index('list:'):], re.S):
+        r = {}
+        for k, q, v in re.findall(r'(\w+):(?:"((?:[^"\\]|\\.)*)"|([^",]*))', m[1], re.S):
+            r[k] = re.sub(r'\\(.)', lambda x: {'n': '\n', 't': ' ', 'r': ''}.get(x[1], x[1]), q or v)
+        rows.append(r)
+    return rows
+
+
+def seoulsheet():
+    # 열린데이터광장 데이터 화면의 표(로그인·인증키 없이 누구나 보는 화면)를 천 줄씩 읽음
     for oa in SEOUL_OA:
         try:
             t = html.unescape(get(f'https://data.seoul.go.kr/dataList/{oa}/S/1/datasetView.do'))
+            name = (re.search(r'og:title" content="([^"]*)', t) or ['', ''])[1]
+            plain = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>|<!--.*?-->', ' ', t))
+            print(oa, name, '|', [plain[m.start():m.start() + 120] for m in list(re.finditer('이용허락|저작권|라이선스|제3저작권', plain))[:3]])
+            page, total, got = 1, 1, 0
+            while page <= total:
+                v = get(f'https://data.seoul.go.kr/dataList/dataView.do?onepagerow=1000&srvType=S&infId={oa}&serviceKind=1&pageNo={page}')
+                total = min(int((re.search(r'pageCount: ?(\d+)', v) or [0, 0])[1]), 60)
+                rows = sheet_rows(v) if 'list:' in v else []
+                if not rows:
+                    print(oa, '빈 응답', re.sub(r'\s+', ' ', v)[:200])
+                    break
+                save(oa, str(page), [dict(dataset=name, raw=r) for r in rows])
+                got += len(rows)
+                page += 1
+            print(oa, '행', got, re.findall(r'totalCount: ?\d+', v)[:1])
         except SystemExit as e:
             print(oa, e)
-            continue
-        f = re.search(r'<form name="frmFile".*?</form>', t, re.S)[0]
-        inf = (re.search(r'name="infSeq" value="(\d*)"', f) or ['', ''])[1]
-        files = re.findall(r"""title="([^"]+)" onclick="javascript:downloadFile\('(\d+)'\)""", t)
-        print(oa, '파일', files[:5], '이용조건', sorted(set(re.findall(r'(?:공공누리|저작자|출처표시|제\d유형|CC BY)[^<"]{0,40}', t)))[:4])
-        if not files:
-            if oa == SEOUL_OA[0]:
-                for m in list(re.finditer(r'dataDiv.{0,60}|(?:url|action)\s*[:=]\s*["\'][^"\']+["\'].{0,120}', t, re.S))[:40]:
-                    print(oa, 'P', re.sub(r'\s+', ' ', m[0]))
-                try:
-                    v = get(f'https://data.seoul.go.kr/dataList/dataView.do?onepagerow=1000&srvType=S&infId={oa}&serviceKind=1&pageNo=1&ssUserId=SAMPLE_VIEW&strWhere=&strOrderby=')
-                    print(oa, 'V', len(v), re.sub(r'\s+', ' ', v)[:1500])
-                    for m in list(re.finditer(r'\w+Action\b.{0,500}|<form.{0,900}|[\w/.:]*download[\w/.:]*', v, re.S))[:12]:
-                        print(oa, 'V', re.sub(r'\s+', ' ', m[0]))
-                except SystemExit as e:
-                    print(oa, e)
-            continue
-        url = 'https://datafile.seoul.go.kr/bigfile/iot/inf/nio_download.do?&useCache=false'
+
+
+def seoulsearch():
+    # 열린데이터광장에서 역사 관련 데이터 이름 찾기
+    seen = {}
+    for w in '문화재 문화유산 표석 유적 한옥 지명 역사 근현대 옛 사진 기록원 박물관 유래 미래유산 고건축 독립운동 생활사 골목길'.split():
         try:
-            if not allowed(url):
-                sys.exit('robots.txt가 막아 받지 않습니다')
+            t = html.unescape(get('https://data.seoul.go.kr/dataList/datasetList.do?searchValue=' + urllib.parse.quote(w)))
         except SystemExit as e:
-            print(oa, e)
+            print(w, e)
             continue
-        time.sleep(WAIT)
-        form = urllib.parse.urlencode(dict(infId=oa, seqNo='', seq=files[0][1], infSeq=inf)).encode()
-        try:
-            body = urllib.request.urlopen(urllib.request.Request(url, form, {'User-Agent': UA}), timeout=60).read()
-        except OSError as e:
-            print(oa, '받지 못함', e)
-            continue
-        print(oa, len(body), '바이트', body[:2])
-        if 0 < len(body) < 2_000_000:
-            open(f'{OUT}/{oa}.b64', 'wb').write(base64.encodebytes(body))
+        for oa, n in re.findall(r'(OA-\d+)[^<>]*>\s*(?:<[^>]+>\s*)*([^<>]{4,80})', t):
+            seen.setdefault(oa, n.strip())
+        print('@@search', w, len(t), len(seen))
+    for oa, n in seen.items():
+        print('@@search', oa, n)
 
 
 def seoul(name):
@@ -317,11 +324,11 @@ def seoul(name):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('source', choices=['khs', 'kowiki', 'datagokr', 'seoulfile', 'seoul'])
+    ap.add_argument('source', choices=['khs', 'kowiki', 'datagokr', 'seoulsheet', 'seoulsearch', 'seoul'])
     ap.add_argument('--dataset')
     ap.add_argument('--show', action='store_true', help='받은 목록을 실행 기록에도 적기')
     a = ap.parse_args()
-    {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr, 'seoulfile': seoulfile}[a.source]() if a.source != 'seoul' else seoul(a.dataset)
+    {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr, 'seoulsheet': seoulsheet, 'seoulsearch': seoulsearch}[a.source]() if a.source != 'seoul' else seoul(a.dataset)
     if a.show and os.path.isdir(OUT):
         for n in sorted(os.listdir(OUT)):
             if n.endswith(('.ndjson', '.b64')):
