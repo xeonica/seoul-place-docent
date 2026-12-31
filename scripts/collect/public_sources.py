@@ -296,18 +296,23 @@ def seoulsheet(only=None):
             name = (re.search(r'og:title" content="([^"]*)', t) or ['', ''])[1]
             plain = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>|<!--.*?-->', ' ', t))
             print(oa, name, '|', [plain[m.start():m.start() + 120] for m in list(re.finditer('이용허락|저작권|라이선스|제3저작권', plain))[:3]])
-            page, total, got = 1, 1, 0
-            while page <= total:
-                v = get(f'https://data.seoul.go.kr/dataList/dataView.do?onepagerow=1000&srvType=S&infId={oa}&serviceKind=1&pageNo={page}')
-                total = min(int((re.search(r'pageCount: ?(\d+)', v) or [0, 0])[1]), 60)
+            # 천 줄씩 달라고 해도 쪽 번호는 백 줄 단위라 열 쪽씩 건너뜀
+            page, total, got, v = 1, 1, 0, ''
+            while (page - 1) * 100 < total:
+                try:
+                    v = get(f'https://data.seoul.go.kr/dataList/dataView.do?onepagerow=1000&srvType=S&infId={oa}&serviceKind=1&pageNo={page}')
+                except SystemExit as e:
+                    print(oa, e)
+                    v = ''
+                total = min(int((re.search(r'totalCount: ?(\d+)', v) or [0, 0])[1]), 60000)
                 rows = sheet_rows(v) if 'list:' in v else []
                 if not rows:
-                    print(oa, '빈 응답', re.sub(r'\s+', ' ', v)[:200])
+                    print(oa, '표 없음', re.sub(r'\s+', ' ', v)[:200])
                     seoulfile(oa, t)
                     break
                 save(oa, str(page), [dict(dataset=name, raw=r) for r in rows])
                 got += len(rows)
-                page += 1
+                page += 10
             print(oa, '행', got, re.findall(r'totalCount: ?\d+', v)[:1])
         except SystemExit as e:
             print(oa, e)
@@ -316,7 +321,7 @@ def seoulsheet(only=None):
 def seoulsearch():
     # 열린데이터광장에서 역사 관련 데이터 이름 찾기
     seen = {}
-    for w in '문화재 문화유산 표석 유적 한옥 지명 역사 근현대 옛 사진 기록원 박물관 유래 미래유산 고건축 독립운동 생활사 골목길'.split():
+    for w in '보호수 동상 기념비 조형물 공공미술 오래가게 전통시장 사찰 궁궐 항공사진 옛지도 도로명 설화 문학 촬영지 근대 종교시설 노포 향토 고개 우물 다리 교량 시장 극장 공원 명소 스토리 도보해설 관광명소'.split():
         try:
             t = html.unescape(get('https://data.seoul.go.kr/dataList/datasetList.do?searchValue=' + urllib.parse.quote(w)))
         except SystemExit as e:
