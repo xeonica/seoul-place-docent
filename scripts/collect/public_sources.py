@@ -10,7 +10,7 @@
 robots.txt가 막으면 받지 않습니다. 이미지와 본문은 받지 않고 목록 정보만 받습니다.
 키는 환경변수로만 읽고, 파일이나 화면에 적지 않습니다.
 """
-import argparse, datetime, gzip, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, urllib.robotparser
+import argparse, bz2, datetime, gzip, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, urllib.robotparser
 import xml.etree.ElementTree as ET
 
 UA = 'seoul-docent-collector/1.0 (metadata only)'
@@ -133,9 +133,8 @@ def columns(blob):
             return out
 
 
-def parse_kowiki(geo, page):
-    gc, pc = columns(geo), columns(page)
-    pos = {}
+def seoul_points(geo):
+    gc, pos = columns(geo), {}
     for r in sql_rows(geo):
         d = dict(zip(gc, r))
         if d['gt_globe'] != 'earth' or d['gt_primary'] != '1' or 'NULL' in (d['gt_lat'], d['gt_lon']):
@@ -143,22 +142,87 @@ def parse_kowiki(geo, page):
         y, x = float(d['gt_lat']), float(d['gt_lon'])
         if 37.41 <= y <= 37.72 and 126.75 <= x <= 127.20:
             pos[d['gt_page_id']] = (y, x, d.get('gt_type', ''))
-    rows = []
-    for r in sql_rows(page):
-        d = dict(zip(pc, r))
-        if d['page_id'] in pos and d['page_namespace'] == '0' and d['page_is_redirect'] == '0':
-            y, x, kind = pos[d['page_id']]
-            rows.append(row(title=d['page_title'].replace('_', ' '), lat=y, lon=x, note='' if kind == 'NULL' else kind,
-                            institution_record_id=d['page_id'], source_institution='한국어 위키백과', reliability_tier='위키·OSM',
-                            source_url='https://ko.wikipedia.org/wiki/' + urllib.parse.quote(d['page_title']),
-                            rights_raw='CC BY-SA', rights_class='CC BY/BY-SA'))
-    print(f'서울 좌표 {len(pos)}개, 문서 {len(rows)}건')
+    return pos
+
+
+GU = '종로|중|용산|성동|광진|동대문|중랑|성북|강북|도봉|노원|은평|서대문|마포|양천|강서|구로|금천|영등포|동작|관악|서초|강남|송파|강동'
+IN_SEOUL = re.compile(rf'서울(?:특별시|시)?\s*(?:{GU})구[^.]{{0,60}}?(?:있는|있던|있었던|위치|소재|세워진|건립)')
+DATE = re.compile(r'\|\s*(설립|설립일|개교|개교일|건립|건축|건축년도|준공|준공일|완공|완공일|개관|개관일|개업|개업일|창건|창건년대|착공|개장|개장일|개통|개통일|제작시기|시대)\s*=\s*([^\n|]*\d{3,4}[^\n|]*)')
+
+
+def plain(t):
+    # 위키 문법을 걷어내고 글만 남김
+    t = re.sub(r'<!--.*?-->|<ref[^>/]*/>|<ref.*?</ref>|<(?:gallery|math|timeline).*?</\w+>', '', t, flags=re.S)
+    for _ in range(8):
+        n = re.sub(r'\{\{[^{}]*\}\}|\{\|[^{}]*?\|\}', '', t, flags=re.S)
+        if n == t:
+            break
+        t = n
+    t = re.sub(r'\[\[(?:파일|File|그림|Image|분류|Category):(?:[^\[\]]|\[\[[^\[\]]*\]\])*\]\]', '', t)
+    t = re.sub(r'\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]', r'\1', t)
+    t = re.sub(r'\[https?://\S+ ?([^\]]*)\]', r'\1', t)
+    return re.sub(r"'{2,}|<[^>]+>|__\w+__", '', t)
+
+
+def lead(t):
+    out = ''
+    for line in plain(t[:20000]).split('\n'):
+        line = line.strip()
+        if line.startswith('=='):
+            break
+        if len(line) > 15 and line[0] not in '|{}*#:;!':
+            out += ' ' + line
+        if len(out) > 400:
+            break
+    out = re.sub(r'\(\s*[,;·]*\s*\)', '', html.unescape(out)).strip()
+    return out if len(out) <= 500 else out[:500].rsplit(' ', 1)[0] + '…'
+
+
+def wiki_pages(stream):
+    buf = []
+    for line in stream:
+        if '<page>' in line:
+            buf = []
+        buf.append(line)
+        if '</page>' in line:
+            yield ''.join(buf)
+
+
+def parse_kowiki(pos, stream):
+    rows, n = [], 0
+    for pg in wiki_pages(stream):
+        n += 1
+        if '<ns>0</ns>' not in pg or '<redirect ' in pg:
+            continue
+        pid = re.search(r'<id>(\d+)</id>', pg)[1]
+        if pid not in pos and '서울' not in pg:
+            continue
+        m = re.search(r'<text[^>]*>(.*)</text>', pg, re.S)
+        text = html.unescape(m[1]) if m else ''
+        intro = lead(text)
+        if pid not in pos and not IN_SEOUL.search(intro[:300]):
+            continue
+        y, x, kind = pos.get(pid, (None, None, ''))
+        d = DATE.search(text[:8000])
+        title = html.unescape(re.search(r'<title>(.*?)</title>', pg)[1])
+        rows.append(row(title=title, summary=intro, lat=y, lon=x, note='' if kind == 'NULL' else kind,
+                        event_date_raw=re.sub(r'\s+', ' ', re.sub(r'\{\{.*', '', plain(d[2]))).strip()[:60] if d else '', date_type=d[1] if d else '',
+                        institution_record_id=pid, source_institution='한국어 위키백과', reliability_tier='위키·OSM',
+                        source_url='https://ko.wikipedia.org/wiki/' + urllib.parse.quote(title.replace(' ', '_')),
+                        rights_raw='CC BY-SA 4.0', rights_class='CC BY/BY-SA'))
+    print(f'서울 좌표 {len(pos)}개, 읽은 문서 {n}개, 담은 문서 {len(rows)}건')
     return rows
 
 
 def kowiki():
     base = 'https://dumps.wikimedia.org/kowiki/latest/kowiki-latest-'
-    save('kowiki', 'all', parse_kowiki(get(base + 'geo_tags.sql.gz', raw=True), get(base + 'page.sql.gz', raw=True)))
+    pos = seoul_points(get(base + 'geo_tags.sql.gz', raw=True))
+    url = base + 'pages-articles.xml.bz2'
+    if not allowed(url):
+        sys.exit('robots.txt가 막아 받지 않습니다')
+    res = urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': UA}), timeout=120)
+    with bz2.open(res, 'rt', encoding='utf-8', errors='replace') as f:
+        save('kowiki', 'all', parse_kowiki(pos, f))
 
 
 DATAGOKR = '15052362 15122380 15134920 15122771 15052363'.split()
