@@ -67,13 +67,21 @@ const containsAny=(text:string,terms:string[])=>terms.filter(term=>text.includes
 const dateOrder=(v:unknown)=>{const m=String(v||'').match(/(?:18|19|20)\d{2}/);return m?Number(m[0]):Number.MAX_SAFE_INTEGER;};
 const scopesSameAsPlace=(value:string)=>DIRECT_SCOPES.includes(value);
 
+// "Tell me its story" asks for the visit itself, in any of the languages visitors use.
+const asksForStory=/이야기|안내|얘기|사연|얽힌|소개|들려\s*(?:주|줘|달)|어떤\s*(?:곳|장소|동네|건물)|에\s*대해(?:서)?\s*(?:알려|설명|말해|들려)|(?<!-)\bstor(?:y|ies)\b|\btell (?:me|us) (?:more )?about\b|\bintroduc(?:e|tion)\b|\bwhat happened (?:here|there)\b|物語|話を(?:聞|し|教)|お話|紹介|について(?:教|話|説明)|どんな(?:所|ところ|場所|街|町|建物)|故事|介[绍紹]|[讲講][讲講一]|câu chuyện|chuyện (?:về|của)|kể (?:cho|về)|giới thiệu/iu;
+// A story about one detail (why it fell, who built it, what the name means) is still a narrow question.
+const asksForDetail=/왜|누가|누구|용도|면적|높이|층수|이름|지명|유래|만\s*(?:짧게|간단히|알려|들려|말해|보여)|\b(?:why|who (?:built|designed|made|owns|owned|named)|how (?:tall|high|long|many))\b|なぜ|どうして|誰が|为什么|為什麼|谁|誰|tại sao|vì sao/iu;
+// "with old photos" says how to tell it, not that only photos are wanted.
+const photosAlongside=/(?:옛\s*|관련\s*|기록\s*)?(?:사진|영상)(?:과|이랑|하고|을|도|으로)?\s*(?:함께|같이|곁들여|곁들이|보여\s*주(?:면서|며))|\b(?:with|and show me|along with) (?:some |the |any )?(?:old |archive |historical )?(?:photos?|pictures?|photographs?|videos?)\b|(?:写真|映像)(?:と一緒に|とともに|を交えて|付きで)|(?:配上|结合|結合|搭配)(?:老|旧|舊)?(?:照片|图片|圖片)|(?:kèm|cùng)(?: theo)? (?:hình ảnh|ảnh)(?: cũ| tư liệu)?/giu;
 function requestScope(question:string,questionType:string):'comprehensive_tour'|'focused_question'{
- const q=normalized(koreanSearchQuestion(question));
+ const asked=question.replace(photosAlongside,' ');
+ const q=normalized(koreanSearchQuestion(asked));
  if(!q)return 'comprehensive_tour';
  if(/(?:언제|몇\s*년|연도|무슨\s*뜻|무슨\s*이름|이름의\s*유래|사진만|옛\s*사진만|영상만|영상의\s*내용|몇\s*층|주용도)/.test(q))return 'focused_question';
  if(['사진 찾기','지명 유래'].includes(questionType))return 'focused_question';
  if(['동네 역사','시대별 모습'].includes(questionType))return 'comprehensive_tour';
  if(/도슨트|역사\s*(?:해설|투어|알려|설명)|투어|둘러보|과거와\s*현재|변화|역사를\s*알|이\s*장소에\s*대해/.test(q))return 'comprehensive_tour';
+ if(asksForStory.test(q)&&!asksForDetail.test(q)&&!/사진|영상/.test(q))return 'comprehensive_tour';
  return questionType==='특정 장소·건물'&&!/언제|몇\s*년|사진|영상|유래/.test(q)?'comprehensive_tour':'focused_question';
 }
 
@@ -92,7 +100,10 @@ export function buildDocentTourV2(packetValue:unknown):DocentTourV2{
  for(const r of [...placeRecords,...registers]){const verified=!!(r.status==='ok'||r.status==='ready'||r.verified),verification=r.candidateOnly===true?'candidate_only':verified?'official_register':'not_checked';add(r.id,r,'building_register',verification,verified&&!r.candidateOnly,[]);}
  const sources=[...new Map(sourceRows.map(s=>[s.id,s])).values()].sort((a,b)=>scopePriority(a.relationScope)-scopePriority(b.relationScope)||a.id.localeCompare(b.id)).slice(0,100);
  const byId=new Map(sources.map(s=>[s.id,s])),findScenes=(re:RegExp)=>scenes.filter(s=>re.test(`${s.title} ${s.text}`)).map(s=>str(s.id)).filter(Boolean),findEvidence=(re:RegExp,directOnly=false)=>approved.filter(e=>(!directOnly||DIRECT_SCOPES.includes(rel(e.relationType)))&&re.test(`${e.title} ${arr(e.claims).map(c=>c.text).join(' ')}`)).map(e=>str(e.evidenceId)).filter(Boolean);
- const district=str(packet.district||asObj(packet.neighborhood).district),dong=str(packet.dong||asObj(packet.neighborhood).dong),address=str(packet.address),question=str(packet.question),questionType=str(asObj(packet.classification).questionType||'종합 도슨트'),placeName=str(place.name||packet.address),scope=requestScope(question,questionType);
+ const district=str(packet.district||asObj(packet.neighborhood).district),dong=str(packet.dong||asObj(packet.neighborhood).dong),address=str(packet.address),question=str(packet.question),questionType=str(asObj(packet.classification).questionType||'종합 도슨트'),placeName=str(place.name||packet.address);
+ // A visitor who types only the place name or the address wants the whole visit.
+ const compact=(value:string)=>normalized(value).replace(/[\s.,!?]/g,''),onlyNamesPlace=!!compact(question)&&[placeName,address].some(name=>compact(name)===compact(question));
+ const scope=onlyNamesPlace&&!['사진 찾기','지명 유래'].includes(questionType)?'comprehensive_tour' as const:requestScope(question,questionType);
   const historyIds=(...kinds:string[])=>approved.filter(e=>kinds.includes(String(e.historyKind))&&e.usableAsVerifiedEvidence===true).map(e=>str(e.evidenceId)).filter(Boolean);
  const currentRegisterIds=registers.filter(r=>r.recordType==='current_building_official_record'&&r.verified===true).map(r=>str(r.id)).filter(Boolean),historicalRegisterIds=registers.filter(r=>r.recordType==='historical_building_official_record').map(r=>str(r.id)).filter(Boolean);
  // A bridge or square has no parcel, so its own research records stand in for the building history.
