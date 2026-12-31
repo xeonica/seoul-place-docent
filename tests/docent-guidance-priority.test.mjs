@@ -30,3 +30,25 @@ test('assembled tour guidance makes placement optional and preserves rendering f
 test('focused answers remain focused without mandatory seven-part output',()=>{
  assert.match(instructions({responseScope:'focused_question'}),/7부 전체를 강제하지/);
 });
+
+test('place focus survives an outline containing many neighborhood photos and no own history',()=>{
+ const plan={responseScope:'comprehensive_tour',detailLevel:'standard',photoAssets:[{id:'traffic',title:'불광동 교통난'}],opening:{placeImageIds:[]},sections:[{order:5,subtitle:'도시공간',evidenceIds:['traffic','reservoir'],photoIds:['traffic']}]};
+ const text=instructions(plan);
+ assert.match(text,/장소 자체의 역사를 먼저/);
+ assert.match(text,/자료·사진 개수는 관련성 점수나 필수 분량이 아닙니다/);
+ assert.match(text,/사진을 넣기 위해 배경 문단을 만들지/);
+ assert.match(text,/0장도 허용/);
+ assert.match(text,/source_link_only인 직접 관련 사진은 원문 링크로 우선/);
+});
+
+test('narrow and comprehensive guidance share the same place and language safeguards',()=>{
+ for(const responseScope of ['focused_question','comprehensive_tour']){
+  const text=instructions({responseScope,detailLevel:'brief',photoAssets:[],opening:{placeImageIds:[]},sections:[]});
+  assert.match(text,/같은 동네라는 이유만으로 주변 배경을 넣지/);
+  assert.match(text,/모든 답변 언어에 동일하게/);
+ }
+ assert.match(source,/place.records가 비어 있어도 건축물대장 연결 상태/);
+ assert.match(source,/운영기관·지자체·기록원 원문을 보완/);
+ assert.match(source,/개설·허가·등록 연도가 다르면/);
+});
+

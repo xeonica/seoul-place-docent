@@ -155,11 +155,12 @@ export function buildDocentTourV2(packetValue:unknown):DocentTourV2{
 }
 
 export function docentTourInstructions(plan:DocentTourV2){
+ const focus='장소 자체의 역사를 먼저 설명하세요. 부별 자료·사진 개수는 관련성 점수나 필수 분량이 아닙니다. 같은 동네라는 이유만으로 주변 배경을 넣지 말고 장소의 형성·이용·변화와 연결되는 근거가 있을 때만 짧게 쓰세요. source_link_only인 직접 관련 사진은 원문 링크로 우선 안내하세요. 사진을 넣기 위해 배경 문단을 만들지 말고 관련 사진이 없으면 0장도 허용하세요. 이 기준은 모든 답변 언어에 동일하게 적용하세요.';
  const integrity='승인된 claimIds는 확정 근거로 사용하세요. source_metadata_only 장면과 candidate_only 후보도 검토 전 자료로 해설에 사용할 수 있습니다. 기록이 전하는 내용으로 말하고 원문 링크를 붙이되, 검토 상태는 본문에서 꺼내지 말고 마지막 출처에 한 번만 적으세요. historicalNames는 옛 지명 조사 후보이며 과거 경계와 지금 동의 일치가 미검증이므로 특정 주소의 지명 유래나 건물 역사로 단정하지 마세요. 건축물대장의 사용승인일을 최초 건립일로 바꾸지 마세요. 주변 사진을 건물 직접 사진처럼 표시하지 마세요. unverified_display는 검토 전 참고 사진이며 캡션에 날짜·소장기관·장소 범위를 적고 사진만으로 역사 사실을 단정하지 마세요. 영상은 plan에 연결된 관련 후보만 소개하고 verifiedSegments가 있을 때만 구간 시각을 말하세요. 의미 검증은 not_checked이며 검증 완료라고 표현하지 마세요.';
- if(plan.responseScope==='focused_question')return `[이번 해설] 좁은 질문입니다. 첫 문장에서 바로 답하고, 그 답이 담긴 장면 하나를 1~3문단으로 들려주세요. 7부 전체를 강제하지 마세요. tourPlan은 출처를 찾는 보조 자료이니 질문에 필요하지 않은 부를 채우지 마세요. ${integrity}`;
+ if(plan.responseScope==='focused_question')return `[이번 해설] 좁은 질문입니다. 첫 문장에서 바로 답하고, 그 답이 담긴 장면 하나를 1~3문단으로 들려주세요. 7부 전체를 강제하지 마세요. tourPlan은 출처를 찾는 보조 자료이니 질문에 필요하지 않은 부를 채우지 마세요. ${focus} ${integrity}`;
  const detail=plan.detailLevel==='brief'?'가장 중요한 장면만 짧게 들려주세요.':plan.detailLevel==='full'?'근거가 충분한 장면을 더 자세히 들려주세요.':'근거가 많은 장면에 시간을 더 쓰세요.';
  const stops=plan.sections.filter(s=>s.order<7&&s.evidenceIds?.length).map(s=>`${s.order}부(${s.subtitle}) 자료 ${s.evidenceIds.length}건`);
- return `[이번 해설] 종합 도슨트 요청입니다. tourPlan의 1~7부는 자료 탐색용 구조이며 해설의 목차가 아닙니다. 자료 없는 부는 생략하고, 여러 부의 자료를 한 장면으로 합치거나 순서를 바꿔 중심 질문 하나로 이으세요. ${stops.length?`자료가 있는 곳: ${stops.join(', ')}. `:''}기본은 해설 6문단 이내, 대표 사진 1~3장입니다. 공통 사진·해설 구성 우선순위를 따르고 brief·standard·full은 설명의 깊이만 조정하세요. ${detail} ${integrity}${photoPlacementGuide(plan)}`;
+ return `[이번 해설] 종합 도슨트 요청입니다. tourPlan의 1~7부는 자료 탐색용 구조이며 해설의 목차가 아닙니다. 자료 없는 부는 생략하고, 여러 부의 자료를 한 장면으로 합치거나 순서를 바꿔 중심 질문 하나로 이으세요. ${stops.length?`자료가 있는 곳: ${stops.join(', ')}. `:''}기본은 해설 6문단 이내, 대표 사진 1~3장입니다. 공통 사진·해설 구성 우선순위를 따르고 brief·standard·full은 설명의 깊이만 조정하세요. ${focus} ${detail} ${integrity}${photoPlacementGuide(plan)}`;
 }
 
 /** Spells out which photos follow which part, so cards land between paragraphs instead of in one block. */
@@ -171,3 +172,4 @@ export function photoPlacementGuide(plan:DocentTourV2){
  if(!steps.length)return '';
  return ` 사진 배치 후보: 아래 목록은 참고용입니다. 관련성을 확인한 사진만 해당 문단 직후에 표시하세요. show_place_photos를 사용할 수 있으면 한 번에 1~2장씩 호출하고, 도구가 없거나 카드 미지원이면 Markdown 이미지로 표시하세요. ${steps.join(' / ')}. 부 번호보다 해설과의 관련성을 우선하며 반환된 다른 관련 사진도 선택할 수 있습니다.`;
 }
+
