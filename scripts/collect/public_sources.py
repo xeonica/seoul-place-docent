@@ -116,9 +116,10 @@ FIELD = re.compile(r"'((?:[^'\\]|\\.)*)'|([^,']+)")
 
 def sql_rows(blob):
     # 위키미디어 덤프의 INSERT 줄을 한 행씩 읽음
-    for line in gzip.decompress(blob).decode('utf-8', 'replace').splitlines():
-        if line.startswith('INSERT INTO'):
-            for t in TUPLE.finditer(line, line.index('VALUES')):
+    # (덤프 도구에 따라 INSERT 한 줄에 다 있거나 행마다 줄이 나뉨)
+    for line in gzip.decompress(blob).decode('utf-8', 'replace').split('\n'):
+        if line.startswith(('INSERT INTO', '(')):
+            for t in TUPLE.finditer(line, line.index('VALUES') if line[0] == 'I' else 0):
                 yield [re.sub(r'\\(.)', r'\1', m[1]) if m[1] is not None else m[2] for m in FIELD.finditer(t[1])]
 
 
@@ -151,6 +152,7 @@ def parse_kowiki(geo, page):
                             institution_record_id=d['page_id'], source_institution='한국어 위키백과', reliability_tier='위키·OSM',
                             source_url='https://ko.wikipedia.org/wiki/' + urllib.parse.quote(d['page_title']),
                             rights_raw='CC BY-SA', rights_class='CC BY/BY-SA'))
+    print(f'서울 좌표 {len(pos)}개, 문서 {len(rows)}건')
     return rows
 
 
@@ -166,12 +168,18 @@ def datagokr():
     os.makedirs(OUT, exist_ok=True)
     for i in DATAGOKR:
         page_url = f'https://www.data.go.kr/data/{i}/fileData.do'
-        text = html.unescape(get(page_url))
+        try:
+            text = html.unescape(get(page_url)).replace('\\/', '/')
+        except SystemExit as e:
+            print(i, e)
+            continue
         name = (re.search(r'<title>\s*(.*?)\s*</title>', text, re.S) or ['', ''])[1]
         link = re.search(r'https://www\.data\.go\.kr/cmm/cmm/fileDownload\.do\?[\w=&%.-]+', text)
         terms = re.search(r'이용허락범위.{0,400}', re.sub(r'<[^>]+>|\s+', ' ', text))
         info = dict(id=i, title=name, page=page_url, terms=terms[0][:200] if terms else '', size=0)
-        if link:
+        if not link:
+            print(i, '파일 주소를 찾지 못함:', [text[max(0, m.start() - 80):m.end() + 120] for m in re.finditer(r'atchFileId|fileDownload|uddi:', text)][:6])
+        else:
             body = get(link[0], raw=True)
             info['size'] = len(body)
             if len(body) < 30_000_000:
@@ -202,5 +210,18 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('source', choices=['khs', 'kowiki', 'datagokr', 'seoul'])
     ap.add_argument('--dataset')
+    ap.add_argument('--show', action='store_true', help='받은 목록을 실행 기록에도 적기')
     a = ap.parse_args()
     {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr}[a.source]() if a.source != 'seoul' else seoul(a.dataset)
+    if a.show:
+        for n in sorted(os.listdir(OUT)):
+            if n.endswith('.ndjson'):
+                print('\n'.join('@@' + n[:-7] + ' ' + x for x in open(f'{OUT}/{n}', encoding='utf-8').read().splitlines()))
+            elif n.endswith('.bin'):
+                raw = open(f'{OUT}/{n}', 'rb').read()
+                try:
+                    t = raw.decode('utf-8-sig')
+                except UnicodeDecodeError:
+                    t = raw.decode('cp949', 'replace')
+                if '\0' not in t:
+                    print('\n'.join('@@' + n[:-4] + ' ' + x for x in t.splitlines()))

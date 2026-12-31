@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: ${{ fromJSON(inputs.sources || '["kowiki","datagokr"]') }}
+        source: ${{ fromJSON(inputs.sources || '["khs","kowiki","datagokr"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python3 -u scripts/collect/public_sources.py ${{ matrix.source }}
+      - run: python3 -u scripts/collect/public_sources.py ${{ matrix.source }} --show
       - if: always()
         uses: actions/upload-artifact@v4
         with:
