@@ -3,13 +3,14 @@
 
 쓰는 법
   python3 collect.py khs       # 국가유산청: 서울 국가유산 목록 (키 없음)
-  python3 collect.py wikidata  # 위키데이터: 서울의 좌표 있는 장소 (키 없음, CC0)
+  python3 collect.py kowiki    # 한국어 위키백과: 공식 덤프에서 서울 좌표가 있는 문서 제목 (키 없음)
+  python3 collect.py datagokr  # 공공데이터포털: 로그인 없이 받는 서울 역사 파일 (키 없음)
   python3 collect.py seoul --dataset 서비스이름   # 열린데이터광장 (환경변수 SEOUL_OPENDATA_KEY)
 결과는 out/<출처>.ndjson 에 이어 쓰고, 다시 실행하면 이미 받은 쪽은 건너뜁니다.
 robots.txt가 막으면 받지 않습니다. 이미지와 본문은 받지 않고 목록 정보만 받습니다.
 키는 환경변수로만 읽고, 파일이나 화면에 적지 않습니다.
 """
-import argparse, datetime, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, urllib.robotparser
+import argparse, datetime, gzip, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, urllib.robotparser
 import xml.etree.ElementTree as ET
 
 UA = 'seoul-docent-collector/1.0 (metadata only)'
@@ -38,7 +39,7 @@ def allowed(url):
     return _robots[host].can_fetch(UA, url)
 
 
-def get(url, hide=None, accept='*/*'):
+def get(url, hide=None, accept='*/*', raw=False):
     show = url.replace(hide, '***') if hide else url
     if not allowed(url):
         sys.exit(f'robots.txt가 막아 받지 않습니다: {show}')
@@ -46,7 +47,8 @@ def get(url, hide=None, accept='*/*'):
         time.sleep(WAIT * (2 ** n))
         try:
             req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': accept})
-            return urllib.request.urlopen(req, timeout=60).read().decode('utf-8', 'replace')
+            body = urllib.request.urlopen(req, timeout=120).read()
+            return body if raw else body.decode('utf-8', 'replace')
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
                 sys.exit(f'출처가 거절했습니다({e.code}). 우회하지 않고 멈춥니다: {show}')
@@ -108,33 +110,75 @@ def khs():
             page += 1
 
 
-def parse_wikidata(text):
-    out = {}
-    for b in json.loads(text)['results']['bindings']:
-        v = lambda k: b.get(k, {}).get('value', '')
-        m = re.match(r'Point\(([-\d.]+) ([-\d.]+)\)', v('c'))
-        if not m or v('i') in out:
+TUPLE = re.compile(r"\(((?:[^()']|'(?:[^'\\]|\\.)*')*)\)")
+FIELD = re.compile(r"'((?:[^'\\]|\\.)*)'|([^,']+)")
+
+
+def sql_rows(blob):
+    # 위키미디어 덤프의 INSERT 줄을 한 행씩 읽음
+    for line in gzip.decompress(blob).decode('utf-8', 'replace').splitlines():
+        if line.startswith('INSERT INTO'):
+            for t in TUPLE.finditer(line, line.index('VALUES')):
+                yield [re.sub(r'\\(.)', r'\1', m[1]) if m[1] is not None else m[2] for m in FIELD.finditer(t[1])]
+
+
+def columns(blob):
+    out = []
+    for line in gzip.decompress(blob).decode('utf-8', 'replace').splitlines():
+        m = re.match(r'\s+`(\w+)`', line)
+        if m:
+            out.append(m[1])
+        elif out:
+            return out
+
+
+def parse_kowiki(geo, page):
+    gc, pc = columns(geo), columns(page)
+    pos = {}
+    for r in sql_rows(geo):
+        d = dict(zip(gc, r))
+        if d['gt_globe'] != 'earth' or d['gt_primary'] != '1' or 'NULL' in (d['gt_lat'], d['gt_lon']):
             continue
-        out[v('i')] = row(title=v('iLabel'), summary=v('iDescription'), lon=float(m[1]), lat=float(m[2]), event_date_raw=v('d')[:10],
-                          date_type='설립·건립일' if v('d') else '', source_institution='Wikidata', source_url=v('i').replace('http://', 'https://'),
-                          reliability_tier='위키·OSM', rights_raw='CC0', rights_class='공개(PD·CC0)')
-    return list(out.values())
+        y, x = float(d['gt_lat']), float(d['gt_lon'])
+        if 37.41 <= y <= 37.72 and 126.75 <= x <= 127.20:
+            pos[d['gt_page_id']] = (y, x, d.get('gt_type', ''))
+    rows = []
+    for r in sql_rows(page):
+        d = dict(zip(pc, r))
+        if d['page_id'] in pos and d['page_namespace'] == '0' and d['page_is_redirect'] == '0':
+            y, x, kind = pos[d['page_id']]
+            rows.append(row(title=d['page_title'].replace('_', ' '), lat=y, lon=x, note='' if kind == 'NULL' else kind,
+                            institution_record_id=d['page_id'], source_institution='한국어 위키백과', reliability_tier='위키·OSM',
+                            source_url='https://ko.wikipedia.org/wiki/' + urllib.parse.quote(d['page_title']),
+                            rights_raw='CC BY-SA', rights_class='CC BY/BY-SA'))
+    return rows
 
 
-def wikidata():
-    # 서울을 0.05도 칸으로 나누어 받음
-    done = done_pages('wikidata')
-    for a in range(3742, 3772, 5):
-        for o in range(12676, 12720, 5):
-            tag = f'{a}-{o}'
-            if tag in done:
-                continue
-            y, x = a / 100, o / 100
-            q = f'''SELECT ?i ?iLabel ?iDescription ?c ?d WHERE {{
- SERVICE wikibase:box {{ ?i wdt:P625 ?c . bd:serviceParam wikibase:cornerSouthWest "Point({x} {y})"^^geo:wktLiteral ; wikibase:cornerNorthEast "Point({x + .05:.2f} {y + .05:.2f})"^^geo:wktLiteral . }}
- OPTIONAL {{ ?i wdt:P571 ?d }} SERVICE wikibase:label {{ bd:serviceParam wikibase:language "ko,en" }} }}'''
-            url = 'https://query.wikidata.org/sparql?format=json&query=' + urllib.parse.quote(q)
-            save('wikidata', tag, parse_wikidata(get(url, accept='application/sparql-results+json')))
+def kowiki():
+    base = 'https://dumps.wikimedia.org/kowiki/latest/kowiki-latest-'
+    save('kowiki', 'all', parse_kowiki(get(base + 'geo_tags.sql.gz', raw=True), get(base + 'page.sql.gz', raw=True)))
+
+
+DATAGOKR = '15052362 15052359 15122380 15134920 15122771 15094713 15021147 15052363 15120814'.split()
+
+
+def datagokr():
+    os.makedirs(OUT, exist_ok=True)
+    for i in DATAGOKR:
+        page_url = f'https://www.data.go.kr/data/{i}/fileData.do'
+        text = html.unescape(get(page_url))
+        name = (re.search(r'<title>\s*(.*?)\s*</title>', text, re.S) or ['', ''])[1]
+        link = re.search(r'https://www\.data\.go\.kr/cmm/cmm/fileDownload\.do\?[\w=&%.-]+', text)
+        terms = re.search(r'이용허락범위.{0,400}', re.sub(r'<[^>]+>|\s+', ' ', text))
+        info = dict(id=i, title=name, page=page_url, terms=terms[0][:200] if terms else '', size=0)
+        if link:
+            body = get(link[0], raw=True)
+            info['size'] = len(body)
+            if len(body) < 30_000_000:
+                open(f'{OUT}/{i}.bin', 'wb').write(body)
+        with open(f'{OUT}/index.ndjson', 'a', encoding='utf-8') as f:
+            f.write(json.dumps(info, ensure_ascii=False) + '\n')
+        print(i, name[:60], info['size'], info['terms'][:80])
 
 
 def seoul(name):
@@ -156,7 +200,7 @@ def seoul(name):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('source', choices=['khs', 'wikidata', 'seoul'])
+    ap.add_argument('source', choices=['khs', 'kowiki', 'datagokr', 'seoul'])
     ap.add_argument('--dataset')
     a = ap.parse_args()
-    {'khs': khs, 'wikidata': wikidata}[a.source]() if a.source != 'seoul' else seoul(a.dataset)
+    {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr}[a.source]() if a.source != 'seoul' else seoul(a.dataset)

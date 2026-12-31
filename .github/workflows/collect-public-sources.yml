@@ -3,6 +3,11 @@ name: Collect public place metadata
 # 공개 목록 정보만 받아 실행 결과(artifact)로 남깁니다. 저장소에 커밋하거나 BigQuery에 올리지 않습니다.
 on:
   workflow_dispatch:
+    inputs:
+      sources:
+        description: '받을 출처 (예: ["khs","kowiki","datagokr"])'
+        required: false
+        default: '["khs","kowiki","datagokr"]'
   push:
     branches: [claude/docent-collect]
     paths:
@@ -13,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: collect-public-sources
+  group: collect-public-sources-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -23,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: [khs, wikidata]
+        source: ${{ fromJSON(inputs.sources || '["kowiki","datagokr"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
