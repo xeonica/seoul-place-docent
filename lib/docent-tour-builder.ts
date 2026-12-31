@@ -130,10 +130,11 @@ export function buildDocentTourV2(packetValue:unknown):DocentTourV2{
 }
 
 export function docentTourInstructions(plan:DocentTourV2){
- const integrity='승인된 claimIds는 확정 근거로 사용하세요. source_metadata_only 장면과 candidate_only 후보도 검토 전 자료로 해설에 사용할 수 있습니다. 소장기관과 함께 기록이 전하는 내용으로 서술하고 원문 링크를 붙이세요. 검토 상태는 본문에서 반복하지 말고 마지막 출처 및 검증 정보에 한 번만 적으세요. historicalNames는 옛 지명 조사 후보입니다. 공식 페이지·표제는 확인했어도 과거 경계와 현재 법정동·행정동의 일치가 미검증이므로, 특정 주소의 지명 유래나 건물 역사로 단정하지 마세요. 건축물대장의 사용승인일을 최초 건립일로 바꾸지 마세요. 사진은 plan에 연결된 ID(verified_display 또는 unverified_display)와 같은 자료의 제목·이미지·출처만 사용하고 주변 사진을 건물 직접 사진처럼 표시하지 마세요. unverified_display는 검토 전 참고 사진이므로 표시하되 캡션에 날짜·소장기관·장소 범위를 적고 사진만으로 역사 사실을 단정하지 마세요. 영상은 plan에 연결된 관련 후보만 소개하고 verifiedSegments가 있는 경우에만 구간 시각을 사용하세요. 의미 검증은 not_checked이며 검증 완료라고 표현하지 마세요.';
+ const integrity='승인된 claimIds는 확정 근거로 사용하세요. source_metadata_only 장면과 candidate_only 후보도 검토 전 자료로 해설에 사용할 수 있습니다. 소장기관과 함께 기록이 전하는 내용으로 서술하고 원문 링크를 붙이세요. 검토 상태는 본문에서 반복하지 말고 마지막 출처 및 검증 정보에 한 번만 적으세요. historicalNames는 옛 지명 조사 후보입니다. 공식 페이지·표제는 확인했어도 과거 경계와 현재 법정동·행정동의 일치가 미검증이므로, 특정 주소의 지명 유래나 건물 역사로 단정하지 마세요. 건축물대장의 사용승인일을 최초 건립일로 바꾸지 마세요. 사진은 반환된 visuals.photos 또는 neighborhood.records[].source.photo와 같은 자료의 제목·이미지·출처만 사용하고 주변 사진을 건물 직접 사진처럼 표시하지 마세요. unverified_display는 검토 전 참고 사진이며 관련성이 확인된 것만 표시하되 캡션에 날짜·소장기관·장소 범위를 적고 사진만으로 역사 사실을 단정하지 마세요. 영상은 plan에 연결된 관련 후보만 소개하고 verifiedSegments가 있는 경우에만 구간 시각을 사용하세요. 의미 검증은 not_checked이며 검증 완료라고 표현하지 마세요.';
  if(plan.responseScope==='focused_question')return `사용자 질문의 좁은 범위에 집중하여 기존 answerSchema로 답하고 7부 전체를 강제하지 마세요. tourPlan은 관련성이 있는 경우에만 출처를 찾는 보조 자료입니다. 질문에 필요하지 않은 부를 채우지 마세요. ${integrity}`;
- const detail=plan.detailLevel==='brief'?'각 부를 짧게 한두 문장으로 요약하되 부와 순서는 모두 유지하세요.':plan.detailLevel==='full'?'근거가 충분한 부를 더 자세히 풀되 자료가 부족한 부는 짧은 미확인 안내로 남기세요.':'각 부를 근거에 비례한 보통 분량으로 설명하세요.';
- return `종합 역사 도슨트 요청입니다. 아래 순서를 도입부, 1부 장소의 이해, 2부 지명과 지역의 기원, 3부 역사적 사건과 변화, 4부 건물 및 부지의 역사, 5부 도시공간의 변화, 6부 현재 진행 중인 변화, 7부 역사적 의미와 마무리, 출처 및 검증 정보 순으로 모두 유지하세요. 자료가 없는 부도 생략하지 말고 미확인으로 표시하세요. brief·standard·full은 깊이와 분량만 다르고 이 구조는 같습니다. ${detail} ${integrity}${photoPlacementGuide(plan)}`;
+ const detail=plan.detailLevel==='brief'?'핵심 장면만 짧게 설명하세요.':plan.detailLevel==='full'?'근거가 충분한 장면을 더 자세히 설명하세요.':'근거에 비례한 보통 분량으로 설명하세요.';
+ return `종합 역사 도슨트 요청입니다. tourPlan의 도입부와 1~7부는 자료 탐색용 구조이며 최종 답변에 모두 유지할 의무는 없습니다. 장소의 이해에서 역사적 변화와 오늘의 의미로 이어가되 자료 없는 부는 생략하세요. 기본은 해설 6문단 이내, 대표 사진 1~3장이며 사용자 요청과 근거에 따라 조정하세요. 공통 사진·해설 구성 우선순위를 따르고 brief·standard·full은 설명의 깊이만 조정하세요. ${detail} ${integrity}${photoPlacementGuide(plan)}`;
+
 }
 
 /** Spells out which photos follow which part, so cards land between paragraphs instead of in one block. */
@@ -143,5 +144,5 @@ export function photoPlacementGuide(plan:DocentTourV2){
   .filter(step=>step.ids.length>0)
   .map(step=>`${step.label} 뒤: ${step.ids.map(id=>`${id}(${title(id)})`).join(', ')}`);
  if(!steps.length)return '';
- return ` 사진 배치: 각 부를 쓴 직후 해당 사진을 visuals.photos에서 찾아 show_place_photos로 호출하세요(한 번에 1~2장, 3장 이상이면 나눠서). ${steps.join(' / ')}. 이 목록에 없는 부에는 사진을 넣지 마세요.`;
+ return ` 사진 배치 후보: 아래 목록은 참고용입니다. 관련성을 확인한 사진만 해당 문단 직후에 표시하세요. show_place_photos를 사용할 수 있으면 한 번에 1~2장씩 호출하고, 도구가 없거나 카드 미지원이면 Markdown 이미지로 표시하세요. ${steps.join(' / ')}. 부 번호보다 해설과의 관련성을 우선하며 반환된 다른 관련 사진도 선택할 수 있습니다.`;
 }
