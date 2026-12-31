@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: ${{ fromJSON(inputs.sources || '["seoulinfo"]') }}
+        source: ${{ fromJSON(inputs.sources || '["seoulfile"]') }}
     steps:
       - uses: actions/checkout@v4
         with:

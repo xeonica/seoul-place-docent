@@ -10,6 +10,7 @@
 robots.txt가 막으면 받지 않습니다. 이미지와 본문은 받지 않고 목록 정보만 받습니다.
 키는 환경변수로만 읽고, 파일이나 화면에 적지 않습니다.
 """
+import base64
 import argparse, bz2, datetime, gzip, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, urllib.robotparser
 import xml.etree.ElementTree as ET
 
@@ -250,23 +251,49 @@ def datagokr():
             open(f'{OUT}/{i}.bin', 'wb').write(body)
 
 
-SEOUL_OA = 'OA-13092 OA-22843 OA-22391 OA-22392 OA-15005 OA-12036'.split()
+SEOUL_OA = 'OA-22391 OA-22392 OA-15005 OA-12036 OA-13092 OA-22843'.split()
 
 
-def seoulinfo():
-    # 열린데이터광장 데이터 화면에서 내려받기 방식을 확인 (파일은 받지 않음)
+def seoulfile():
+    # 열린데이터광장 파일 목록의 내려받기 단추와 같은 요청. 로그인·인증키 없이 공개된 파일만, 종류마다 가장 새 파일 하나
+    os.makedirs(OUT, exist_ok=True)
     for oa in SEOUL_OA:
-        for kind in 'F':
-            try:
-                t = html.unescape(get(f'https://data.seoul.go.kr/dataList/{oa}/{kind}/1/datasetView.do'))
-            except SystemExit as e:
-                print(oa, kind, e)
-                continue
-            name = re.sub(r'\s+', ' ', (re.search(r'<meta[^>]*og:title[^>]*content="([^"]*)', t) or ['', ''])[1])
-            print(oa, kind, len(t), name, re.findall(r'이용허락조건.{0,300}?(?:제\s*\d\s*유형|저작자\S*)', t, re.S)[:1])
-            pats = r"downloadFile\(\s*['\"]?\d+|\w*[Cc]sv\w*\(|다운로드 ?받|공공누리|저작자표시|\.(?:csv|xlsx?|zip)\b"
-            for m in list(re.finditer(pats, t))[:14]:
-                print(oa, kind, '..', re.sub(r'\s+', ' ', t[max(0, m.start() - 60):m.end() + 160]))
+        try:
+            t = html.unescape(get(f'https://data.seoul.go.kr/dataList/{oa}/F/1/datasetView.do'))
+        except SystemExit as e:
+            print(oa, e)
+            continue
+        f = re.search(r'<form name="frmFile".*?</form>', t, re.S)[0]
+        inf = (re.search(r'name="infSeq" value="(\d*)"', f) or ['', ''])[1]
+        files = re.findall(r"""title="([^"]+)" onclick="javascript:downloadFile\('(\d+)'\)""", t)
+        print(oa, '파일', files[:5], '이용조건', sorted(set(re.findall(r'(?:공공누리|저작자|출처표시|제\d유형|CC BY)[^<"]{0,40}', t)))[:4])
+        if not files:
+            for m in list(re.finditer(r'onclick="[^"]*(?:own|CSV|csv|xcel)[^"]*"|function \w*(?:own|xcel)\w*\([^)]*\)\s*\{[^}]{0,300}', t))[:6]:
+                print(oa, '..', re.sub(r'\s+', ' ', m[0]))
+            continue
+        url = 'https://datafile.seoul.go.kr/bigfile/iot/inf/nio_download.do?&useCache=false'
+        try:
+            if not allowed(url):
+                sys.exit('robots.txt가 막아 받지 않습니다')
+        except SystemExit as e:
+            print(oa, e)
+            continue
+        time.sleep(WAIT)
+        form = urllib.parse.urlencode(dict(infId=oa, seqNo='', seq=files[0][1], infSeq=inf)).encode()
+        try:
+            body = urllib.request.urlopen(urllib.request.Request(url, form, {'User-Agent': UA}), timeout=60).read()
+        except OSError as e:
+            print(oa, '받지 못함', e)
+            continue
+        print(oa, len(body), '바이트', body[:2])
+        if 0 < len(body) < 2_000_000:
+            open(f'{OUT}/{oa}.b64', 'wb').write(base64.encodebytes(body))
+    for i in DATAGOKR + ['15052359']:
+        try:
+            t = html.unescape(get(f'https://www.data.go.kr/data/{i}/fileData.do'))
+            print(i, sorted(set(re.findall(r'https?://data\.seoul\.go\.kr/[^\s"\'<>]+|OA-\d+', t)))[:5])
+        except SystemExit as e:
+            print(i, e)
 
 
 def seoul(name):
@@ -288,15 +315,15 @@ def seoul(name):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('source', choices=['khs', 'kowiki', 'datagokr', 'seoulinfo', 'seoul'])
+    ap.add_argument('source', choices=['khs', 'kowiki', 'datagokr', 'seoulfile', 'seoul'])
     ap.add_argument('--dataset')
     ap.add_argument('--show', action='store_true', help='받은 목록을 실행 기록에도 적기')
     a = ap.parse_args()
-    {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr, 'seoulinfo': seoulinfo}[a.source]() if a.source != 'seoul' else seoul(a.dataset)
+    {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr, 'seoulfile': seoulfile}[a.source]() if a.source != 'seoul' else seoul(a.dataset)
     if a.show and os.path.isdir(OUT):
         for n in sorted(os.listdir(OUT)):
-            if n.endswith('.ndjson'):
-                print('\n'.join('@@' + n[:-7] + ' ' + x for x in open(f'{OUT}/{n}', encoding='utf-8').read().splitlines()))
+            if n.endswith(('.ndjson', '.b64')):
+                print('\n'.join('@@' + n.rsplit('.', 1)[0] + ' ' + x for x in open(f'{OUT}/{n}', encoding='utf-8').read().splitlines()))
             elif n.endswith('.bin'):
                 raw = open(f'{OUT}/{n}', 'rb').read()
                 try:
