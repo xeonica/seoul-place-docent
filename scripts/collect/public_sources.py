@@ -236,10 +236,7 @@ def datagokr():
         try:
             text = html.unescape(get(f'{host}/data/{i}/fileData.do'))
             uddi = re.search(r'name="publicDataDetailPk" value="(uddi:[\w-]+)"', text)[1]
-            for m in list(re.finditer(r'바로가기|외부 ?링크|data\.seoul\.go\.kr/\S+|OA-\d+', text))[:6]:
-                print(i, '..', re.sub(r'\s+', ' ', text[max(0, m.start() - 150):m.end() + 60]))
             ans = get(f'{host}/tcs/dss/selectFileDataDownload.do?publicDataPk={i}&publicDataDetailPk={uddi}')
-            print(i, 'ans', re.sub(r'\s+', ' ', ans)[:400])
             j = json.loads(ans)
             fid = str(j.get('atchFileId') or '')
             if not re.fullmatch(r'\w+', fid):
@@ -251,6 +248,24 @@ def datagokr():
         print(i, len(body), '바이트')
         if len(body) < 30_000_000:
             open(f'{OUT}/{i}.bin', 'wb').write(body)
+
+
+SEOUL_OA = 'OA-13092 OA-22843 OA-22391 OA-22392 OA-15005 OA-12036'.split()
+
+
+def seoulinfo():
+    # 열린데이터광장 데이터 화면에서 내려받기 방식을 확인 (파일은 받지 않음)
+    for oa in SEOUL_OA:
+        for kind in 'SF':
+            try:
+                t = html.unescape(get(f'https://data.seoul.go.kr/dataList/{oa}/{kind}/1/datasetView.do'))
+            except SystemExit as e:
+                print(oa, kind, e)
+                continue
+            name = re.sub(r'\s+', ' ', (re.search(r'<title>(.*?)</title>', t, re.S) or ['', ''])[1])
+            print(oa, kind, len(t), name, re.findall(r'이용허락조건.{0,300}?(?:제\s*\d\s*유형|저작자\S*)', t, re.S)[:1])
+            for m in list(re.finditer(r'download\w*\.do|downloadFile\(|<input type="hidden"[^>]*name="(?:infId|srvType|seq|infSeq|serviceKind)[^>]*>', t))[:8]:
+                print(oa, kind, '..', re.sub(r'\s+', ' ', t[max(0, m.start() - 120):m.end() + 120]))
 
 
 def seoul(name):
@@ -272,12 +287,12 @@ def seoul(name):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('source', choices=['khs', 'kowiki', 'datagokr', 'seoul'])
+    ap.add_argument('source', choices=['khs', 'kowiki', 'datagokr', 'seoulinfo', 'seoul'])
     ap.add_argument('--dataset')
     ap.add_argument('--show', action='store_true', help='받은 목록을 실행 기록에도 적기')
     a = ap.parse_args()
-    {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr}[a.source]() if a.source != 'seoul' else seoul(a.dataset)
-    if a.show:
+    {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr, 'seoulinfo': seoulinfo}[a.source]() if a.source != 'seoul' else seoul(a.dataset)
+    if a.show and os.path.isdir(OUT):
         for n in sorted(os.listdir(OUT)):
             if n.endswith('.ndjson'):
                 print('\n'.join('@@' + n[:-7] + ' ' + x for x in open(f'{OUT}/{n}', encoding='utf-8').read().splitlines()))
