@@ -5,13 +5,17 @@
   python3 collect.py khs       # 국가유산청: 서울 국가유산 목록 (키 없음)
   python3 collect.py kowiki    # 한국어 위키백과: 공식 덤프에서 서울 좌표가 있는 문서 제목 (키 없음)
   python3 collect.py datagokr  # 공공데이터포털: 로그인 없이 받는 서울 역사 파일 (키 없음)
+  python3 collect.py commons   # 위키미디어 공용: 공식 덤프에서 서울 좌표가 있는 파일 이름과 좌표 (키 없음)
+  python3 collect.py wiki --lang en   # 다른 언어 위키백과: 공식 덤프에서 서울 문서 제목과 머리글 (키 없음)
+  python3 collect.py wikidata  # 위키데이터: 공식 덤프에서 서울 항목 (키 없음)
+  python3 collect.py osm       # 오픈스트리트맵: 남한 추출본에서 서울 유적·기념물 (키 없음, osmium 필요)
   python3 collect.py seoul --dataset 서비스이름   # 열린데이터광장 (환경변수 SEOUL_OPENDATA_KEY)
 결과는 out/<출처>.ndjson 에 이어 쓰고, 다시 실행하면 이미 받은 쪽은 건너뜁니다.
 robots.txt가 막으면 받지 않습니다. 이미지와 본문은 받지 않고 목록 정보만 받습니다.
 키는 환경변수로만 읽고, 파일이나 화면에 적지 않습니다.
 """
 import base64
-import argparse, bz2, datetime, gzip, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, urllib.robotparser
+import argparse, bz2, datetime, gzip, html, http.client, io, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, urllib.robotparser
 import xml.etree.ElementTree as ET
 
 UA = 'seoul-docent-collector/1.0 (metadata only)'
@@ -441,19 +445,219 @@ def datagokrsearch(part='0/1'):
         print('@@dg', i, name)
 
 
+DUMPS = 'https://dumps.wikimedia.org/'
+
+
+class Resume(io.RawIOBase):
+    # 큰 공식 덤프를 저장하지 않고 읽음. 중간에 끊기면 끊긴 자리부터 이어 받음
+    def __init__(self, url):
+        self.url, self.pos, self.size, self.r = url, 0, None, None
+
+    def readable(self):
+        return True
+
+    def open(self):
+        r = urllib.request.urlopen(urllib.request.Request(self.url, headers={'User-Agent': UA, 'Range': f'bytes={self.pos}-'}), timeout=120)
+        c = r.headers.get('Content-Range')
+        size = int(c.rsplit('/', 1)[1]) if c else int(r.headers.get('Content-Length') or 0)
+        if self.size not in (None, size) or (self.pos and not c):
+            sys.exit('받는 도중 원본이 바뀌어 멈춥니다: ' + self.url)
+        self.size, self.r = size, r
+
+    def readinto(self, b):
+        for n in range(8):
+            try:
+                if self.r is None:
+                    self.open()
+                d = self.r.read(len(b))
+                if d or self.pos >= self.size:
+                    b[:len(d)] = d
+                    self.pos += len(d)
+                    return len(d)
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403, 404):
+                    sys.exit(f'출처가 거절했습니다({e.code}): {self.url}')
+            except (OSError, http.client.HTTPException) as e:
+                print('이어 받기', self.pos, type(e).__name__, flush=True)
+            self.r = None
+            time.sleep(5 * 2 ** n)
+        sys.exit('여러 번 이어 받았지만 끝내지 못했습니다: ' + self.url)
+
+
+def stream(url):
+    if not allowed(url):
+        sys.exit('robots.txt가 막아 받지 않습니다: ' + url)
+    return io.BufferedReader(Resume(url), 1 << 20)
+
+
+def geo_ids(wiki):
+    # geo_tags 덤프에서 서울 네모 안에 든 문서 번호와 좌표. 큰 덤프라 줄 단위로 읽음
+    cols, pos = [], {}
+    pat = re.compile(rb"\((\d+),(\d+),'earth',([01]),(-?[\d.]+),(-?[\d.]+),([^,]*),((?:'(?:[^'\\]|\\.)*'|NULL))")
+    with gzip.open(stream(f'{DUMPS}{wiki}/latest/{wiki}-latest-geo_tags.sql.gz')) as f:
+        for line in f:
+            if not cols or cols[-1] != ')':
+                m = re.match(rb'\s+`(\w+)`', line)
+                if m:
+                    cols.append(m[1].decode())
+                elif cols:
+                    print(wiki, cols)
+                    cols.append(')')
+            for m in pat.finditer(line):
+                y, x = float(m[4]), float(m[5])
+                if 37.41 <= y <= 37.72 and 126.75 <= x <= 127.20 and (m[3] == b'1' or int(m[2]) not in pos):
+                    pos[int(m[2])] = (y, x)
+    print(wiki, '서울 좌표', len(pos), flush=True)
+    return pos
+
+
+def commons():
+    # 위키미디어 공용: 공식 덤프에서 서울 좌표가 있는 파일의 이름과 좌표만 (사진은 받지 않음)
+    pos, out, n = geo_ids('commonswiki'), [], 0
+    pat = re.compile(rb"\((\d+),6,'((?:[^'\\]|\\.)*)',")
+    with gzip.open(stream(DUMPS + 'commonswiki/latest/commonswiki-latest-page.sql.gz')) as f:
+        for line in f:
+            for m in pat.finditer(line):
+                if int(m[1]) in pos:
+                    t = re.sub(r'\\(.)', r'\1', m[2].decode('utf-8', 'replace'))
+                    y, x = pos[int(m[1])]
+                    out.append([t, y, x])
+            n += 1
+            if n % 2000 == 0:
+                print(n, len(out), flush=True)
+    os.makedirs(OUT, exist_ok=True)
+    with open(f'{OUT}/commons.ndjson', 'w', encoding='utf-8') as f:
+        for r in out:
+            f.write(json.dumps(r, ensure_ascii=False) + '\n')
+    print('commons', len(out))
+
+
+def wikiindex(wiki):
+    # 여러 조각으로 나뉜 색인 이름을 목록 화면에서 읽음
+    t = get(f'{DUMPS}{wiki}/latest/')
+    names = sorted(set(re.findall(wiki + r'-latest-pages-articles-multistream-index\d*\.txt(?:-p\d+p\d+)?\.bz2', t)))
+    parts = [n for n in names if re.search(r'index\d', n)] or names
+    print(wiki, '색인', len(parts), flush=True)
+    return parts
+
+
+def blocks(wiki, ids):
+    # 색인에서 필요한 문서가 든 묶음의 시작과 끝을 찾음
+    for part in wikiindex(wiki):
+        want, prev, hit = [], None, False
+        with bz2.open(stream(f'{DUMPS}{wiki}/latest/{part}'), 'rb') as f:
+            for line in f:
+                a, b, _ = line.split(b':', 2)
+                if a != prev:
+                    if hit:
+                        want.append((int(prev), int(a) - 1))
+                    prev, hit = a, False
+                hit = hit or int(b) in ids
+        if hit:
+            want.append((int(prev), ''))
+        print(part, '묶음', len(want), flush=True)
+        yield part.replace('-index', '').replace('.txt', '.xml'), want
+
+
+def pages_of(wiki, ids):
+    for name, want in blocks(wiki, ids):
+        for a, b in want:
+            body = b''
+            for n in range(5):
+                try:
+                    time.sleep(0.1 + 5 * n)
+                    r = urllib.request.Request(f'{DUMPS}{wiki}/latest/{name}', headers={'User-Agent': UA, 'Range': f'bytes={a}-{b}'})
+                    body = bz2.decompress(urllib.request.urlopen(r, timeout=120).read())
+                    break
+                except (OSError, ValueError, http.client.HTTPException) as e:
+                    print(name, a, type(e).__name__, flush=True)
+            for pg in body.decode('utf-8', 'replace').split('<page>')[1:]:
+                m = re.search(r'<id>(\d+)</id>', pg)
+                if m and int(m[1]) in ids and '<ns>0</ns>' in pg and '<redirect ' not in pg:
+                    t = re.search(r'<text[^>]*>(.*)</text>', pg, re.S)
+                    yield int(m[1]), html.unescape(re.search(r'<title>(.*?)</title>', pg)[1]), html.unescape(t[1]) if t else ''
+
+
+def wiki(lang):
+    # 다른 언어 위키백과: 서울 좌표가 있는 문서의 제목과 머리글
+    name = lang + 'wiki'
+    pos, rows = geo_ids(name), []
+    for pid, title, text in pages_of(name, pos):
+        ko = re.search(r'\{\{(?:lang|Lang|langx|Korean|ko|Infobox Korean name)[^{}]{0,200}?([가-힣][가-힣0-9 ·()]{1,40})', text[:6000])
+        d = re.search(r'\|\s*(established|founded|opened|built|completion_date|completed|start_date|opening_date|opened_date|construction_start_date|inaugurated_date)\s*=\s*([^\n|]*(?:\{\{[^{}]*\}\})?[^\n|]*\d{4}[^\n|]*)', text[:8000])
+        rows.append(row(title=title, ko=ko[1].strip() if ko else '', summary=lead(text), lat=pos[pid][0], lon=pos[pid][1], lang=lang, date_type=d[1] if d else '',
+                        event_date_raw=re.sub(r'\s+', ' ', d[2])[:80] if d else '', institution_record_id=str(pid),
+                        source_url=f'https://{lang}.wikipedia.org/wiki/' + urllib.parse.quote(title.replace(' ', '_'))))
+    save(name, 'all', rows)
+
+
+def wikidata():
+    # 위키데이터(CC0): 서울 좌표가 있는 항목의 이름, 종류, 생긴 때. 질의 서버 대신 공식 덤프만 씀
+    pos, rows = geo_ids('wikidatawiki'), []
+    keep = 'P31 P571 P1619 P580 P576 P582 P3999 P84 P149 P1435 P18 P373 P6375 P131 P138 P1448 P793 P585 P5507 P9695'.split()
+    for pid, title, text in pages_of('wikidatawiki', pos):
+        try:
+            j = json.loads(text)
+        except ValueError:
+            continue
+        lab = j.get('labels') or {}
+        des = j.get('descriptions') or {}
+        cl = j.get('claims') or {}
+        c = {}
+        for p in keep:
+            v = [s.get('mainsnak', {}).get('datavalue', {}).get('value') for s in (cl.get(p) if isinstance(cl, dict) else None) or []]
+            v = [(x.get('id') or x.get('time') or x.get('text') or '') if isinstance(x, dict) else x for x in v if x]
+            if v:
+                c[p] = v[:4]
+        pick = lambda d: {k: d[k]['value'] for k in ('ko', 'en', 'ja', 'zh', 'mul') if isinstance(d, dict) and k in d}
+        ali = [a['value'] for a in ((j.get('aliases') or {}).get('ko') if isinstance(j.get('aliases'), dict) else None) or []][:5]
+        rows.append(dict(q=title, lat=pos[pid][0], lon=pos[pid][1], label=pick(lab), desc=pick(des), alias=ali, c=c,
+                         ko=((j.get('sitelinks') or {}).get('kowiki') or {}).get('title', '') if isinstance(j.get('sitelinks'), dict) else ''))
+    save('wikidata', 'all', rows)
+
+
+def osm():
+    # 오픈스트리트맵(ODbL): 남한 공식 추출본에서 서울의 유적·기념물·생긴 때가 적힌 것
+    import subprocess
+    url = 'https://download.geofabrik.de/asia/south-korea-latest.osm.pbf'
+    with open('/tmp/kr.pbf', 'wb') as f, stream(url) as r:
+        while b := r.read(1 << 20):
+            f.write(b)
+    run = lambda *a: subprocess.run(a, check=True)
+    run('osmium', 'extract', '-b', '126.75,37.41,127.20,37.72', '/tmp/kr.pbf', '-o', '/tmp/s.pbf')
+    run('osmium', 'tags-filter', '/tmp/s.pbf', 'nwr/historic', 'nwr/heritage', 'nwr/memorial', 'nwr/start_date', 'nwr/old_name', 'nwr/old_name:ko', 'nwr/opening_date', 'nwr/was:name',
+        'nwr/tourism=museum,artwork,attraction,gallery', 'nwr/amenity=place_of_worship,marketplace,theatre,library', 'nwr/inscription', 'nwr/man_made=bridge,tower,obelisk', 'nwr/wikipedia', 'nwr/wikidata', '-o', '/tmp/f.pbf')
+    run('osmium', 'export', '/tmp/f.pbf', '-u', 'type_id', '-f', 'geojsonseq', '--geometry-types=point,polygon,linestring', '-o', '/tmp/f.json')
+    rows = []
+    for line in open('/tmp/f.json', encoding='utf-8'):
+        g = json.loads(line.strip('\x1e\n '))
+        p = g['properties']
+        if not (p.get('name') or p.get('name:ko') or p.get('inscription')):
+            continue
+        c = g['geometry']['coordinates']
+        while isinstance(c[0][0] if isinstance(c[0], list) else c[0], list):
+            c = c[0]
+        pt = c if not isinstance(c[0], list) else [sum(q[0] for q in c) / len(c), sum(q[1] for q in c) / len(c)]
+        rows.append(dict(id=g.get('id'), lat=round(pt[1], 6), lon=round(pt[0], 6), tags={k: v for k, v in p.items() if not re.match(r'name:(?!ko|en$|hanja|ko-Hani)|source|building:levels|contact|payment|opening_hours|phone|website|wheelchair|email', k)}))
+    save('osm', 'all', rows)
+
+
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('source', choices=['khs', 'kowiki', 'datagokr', 'seoulsheet', 'seoulsearch', 'seoul', 'probe', 'datagokrsearch'])
+    ap.add_argument('source', choices=['khs', 'kowiki', 'datagokr', 'seoulsheet', 'seoulsearch', 'seoul', 'probe', 'datagokrsearch', 'osm', 'commons', 'wiki', 'wikidata'])
     ap.add_argument('--dataset')
     ap.add_argument('--show', action='store_true', help='받은 목록을 실행 기록에도 적기')
     ap.add_argument('--part', default='0/1', help='나눠 받기: 몇 번째/몇 등분')
+    ap.add_argument('--lang', default='en', choices=['en', 'ja', 'zh', 'vi', 'fr', 'de', 'es', 'ru'])
     a = ap.parse_args()
     if a.source in ('seoul', 'seoulsheet'):
         {'seoul': seoul, 'seoulsheet': seoulsheet}[a.source](a.dataset)
+    elif a.source == 'wiki':
+        wiki(a.lang)
     elif a.source == 'datagokrsearch':
         datagokrsearch(a.part)
     else:
-        {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr, 'seoulsearch': seoulsearch, 'probe': probe}[a.source]()
+        {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr, 'seoulsearch': seoulsearch, 'probe': probe, 'osm': osm, 'commons': commons, 'wikidata': wikidata}[a.source]()
     if a.show and os.path.isdir(OUT):
         for n in sorted(os.listdir(OUT)):
             if n.endswith(('.ndjson', '.b64')):

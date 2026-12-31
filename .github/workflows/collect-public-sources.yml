@@ -24,12 +24,12 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        source: ${{ fromJSON(inputs.sources || '["probe", "datagokrsearch --part 0/2", "datagokrsearch --part 1/2"]') }}
+        source: ${{ fromJSON(inputs.sources || '["osm", "commons", "wikidata", "wiki --lang en", "wiki --lang ja", "wiki --lang zh"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,6 +37,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - if: matrix.source == 'osm'
+        run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
       - run: python3 -u scripts/collect/public_sources.py ${{ matrix.source }} --show
       - if: always()
         uses: actions/upload-artifact@v4
