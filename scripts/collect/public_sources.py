@@ -351,16 +351,109 @@ def seoul(name):
             break
 
 
+
+PROBE = '''https://dumps.wikimedia.org/commonswiki/latest/commonswiki-latest-geo_tags.sql.gz
+https://dumps.wikimedia.org/commonswiki/latest/commonswiki-latest-page.sql.gz
+https://dumps.wikimedia.org/enwiki/latest/enwiki-latest-pages-articles-multistream-index.txt.bz2
+https://dumps.wikimedia.org/wikidatawiki/latest/wikidatawiki-latest-geo_tags.sql.gz
+https://dumps.wikimedia.org/wikidatawiki/latest/wikidatawiki-latest-page.sql.gz
+https://www.wikidata.org/wiki/Special:EntityData/Q8684.json
+https://download.geofabrik.de/asia/south-korea-latest.osm.pbf
+https://www.data.go.kr/tcs/dss/selectDataSetList.do?dType=FILE&keyword=%EC%84%9C%EC%9A%B8&perPage=10&currentPage=1
+https://museum.seoul.go.kr/archive/archiveNew/NR_archiveList.do?ctgryId=CTGRY743&type=A
+https://encykorea.aks.ac.kr/Article/Search/%EC%84%9C%EC%9A%B8
+https://futureheritage.seoul.go.kr/web/investigate/HeritageInvestigateList.do
+https://archives.seoul.go.kr/robots.txt
+https://www.emuseum.go.kr/main
+https://contents.history.go.kr/front
+https://db.history.go.kr/
+https://www.heritage.go.kr/main/
+https://www.kocis.go.kr/
+https://korean.visitseoul.net/attractions
+https://www.nfm.go.kr/
+https://sculture.seoul.go.kr/
+https://love.seoul.go.kr/
+https://theme.archives.go.kr/next/seoul/viewMain.do
+https://www.nl.go.kr/newspaper/
+https://www.nl.go.kr/NL/contents/N20103000000.do
+https://parks.seoul.go.kr/
+https://culture.seoul.go.kr/
+https://www.seoulstory.kr/
+https://www.sisul.or.kr/
+https://nationaltrust.or.kr/
+https://www.kogl.or.kr/recommend/recommendDivList.do
+https://archive.much.go.kr/
+https://www.much.go.kr/
+https://www.krpia.co.kr/
+https://seoulsolution.kr/
+https://webzine.kf.or.kr/
+https://www.ngii.go.kr/
+https://www.si.re.kr/
+https://opengov.seoul.go.kr/
+https://lib.seoul.go.kr/
+https://www.sen.go.kr/
+https://www.schoolinfo.go.kr/'''.split()
+
+
+def probe():
+    # 새 출처가 자동 수집을 허용하는지와 응답하는지만 봄
+    for u in PROBE:
+        try:
+            ok = allowed(u)
+        except SystemExit as e:
+            print('@@probe', u, e)
+            continue
+        if not ok:
+            print('@@probe', u, 'robots 막음')
+            continue
+        time.sleep(WAIT)
+        try:
+            r = urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': UA, 'Range': 'bytes=0-60000'}), timeout=40)
+            b = r.read(60000)
+            t = re.search(rb'<title[^>]*>(.*?)</title>', b, re.S)
+            print('@@probe', u, r.status, r.headers.get('Content-Range') or r.headers.get('Content-Length'), t and t[1].decode('utf-8', 'replace').strip()[:80])
+        except OSError as e:
+            print('@@probe', u, type(e).__name__, e)
+
+
+GU25 = [g + '구' for g in GU.split('|')]
+WORDS = '문화재 문화유산 유적 역사 유래 지명 표석 전통시장 기념비 동상 조형물 공원 도서관 박물관 관광지 명소 골목 보호수 향토유산 미래유산 연혁 사찰 종교시설 도로명 교량 사진 문화시설 옛길 둘레길 스토리'.split()
+
+
+def datagokrsearch(part='0/1'):
+    # 공공데이터포털에서 서울 25개 구와 역사 낱말로 파일데이터 이름 찾기 (목록 화면만 읽음)
+    k, n = map(int, part.split('/'))
+    qs = [f'{g} {w}' for g in ['서울'] + GU25 for w in WORDS][k::n]
+    seen = {}
+    for q in qs:
+        u = 'https://www.data.go.kr/tcs/dss/selectDataSetList.do?dType=FILE&currentPage=1&perPage=40&keyword=' + urllib.parse.quote(q)
+        try:
+            t = html.unescape(get(u))
+        except SystemExit as e:
+            print(q, e)
+            continue
+        for i, name in re.findall(r'href="/data/(\d+)/fileData\.do[^"]*"[^>]*>(.*?)</a>', t, re.S):
+            name = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', name)).strip()
+            if len(name) > 3:
+                seen.setdefault(i, name)
+        print('@@dgs', q, len(t), len(seen))
+    for i, name in seen.items():
+        print('@@dg', i, name)
+
+
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('source', choices=['khs', 'kowiki', 'datagokr', 'seoulsheet', 'seoulsearch', 'seoul'])
+    ap.add_argument('source', choices=['khs', 'kowiki', 'datagokr', 'seoulsheet', 'seoulsearch', 'seoul', 'probe', 'datagokrsearch'])
     ap.add_argument('--dataset')
     ap.add_argument('--show', action='store_true', help='받은 목록을 실행 기록에도 적기')
+    ap.add_argument('--part', default='0/1', help='나눠 받기: 몇 번째/몇 등분')
     a = ap.parse_args()
     if a.source in ('seoul', 'seoulsheet'):
         {'seoul': seoul, 'seoulsheet': seoulsheet}[a.source](a.dataset)
+    elif a.source == 'datagokrsearch':
+        datagokrsearch(a.part)
     else:
-        {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr, 'seoulsearch': seoulsearch}[a.source]()
+        {'khs': khs, 'kowiki': kowiki, 'datagokr': datagokr, 'seoulsearch': seoulsearch, 'probe': probe}[a.source]()
     if a.show and os.path.isdir(OUT):
         for n in sorted(os.listdir(OUT)):
             if n.endswith(('.ndjson', '.b64')):
