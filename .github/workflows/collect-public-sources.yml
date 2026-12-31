@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        source: ${{ fromJSON(inputs.sources || '["datagokrsearch --part 0/3", "datagokrsearch --part 1/3", "datagokrsearch --part 2/3"]') }}
+        source: ${{ fromJSON(inputs.sources || '["wiki --lang vi", "wiki --lang fr", "wiki --lang ru", "wiki --lang de", "wiki --lang es"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
