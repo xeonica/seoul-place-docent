@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        source: ${{ fromJSON(inputs.sources || '["osm", "commons", "wikidata", "wiki --lang en", "wiki --lang ja", "wiki --lang zh"]') }}
+        source: ${{ fromJSON(inputs.sources || '["datagokrsearch --part 0/3", "datagokrsearch --part 1/3", "datagokrsearch --part 2/3"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +43,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.source }}
+          name: out-${{ strategy.job-index }}
           path: out/
           if-no-files-found: ignore
           retention-days: 7
