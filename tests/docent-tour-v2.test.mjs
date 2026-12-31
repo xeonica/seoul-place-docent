@@ -63,8 +63,8 @@ test('ten candidate videos result in at most three relevant unique links and no 
  assert.ok(all.length<=3);assert.equal(new Set(all).size,all.length);assert.ok(all.every(id=>videos.some(v=>v.id===id)));assert.ok(all.every(id=>tour.sources.find(s=>s.id===id)?.verificationStatus==='candidate_only'));assert.ok(tour.sections.every(s=>s.videoIds.length===0||s.videoIds.every(id=>videos.find(v=>v.id===id).verifiedSegments.length===0)));
 });
 
-test('comprehensive guidance keeps all seven parts at each detail level',()=>{
- for(const detailLevel of ['brief','standard','full']){const tour=buildDocentTourV2(packet({detailLevel,question:'세림아파트 역사를 도슨트로 해설해 줘'})),instructions=docentTourInstructions(tour);assert.equal(tour.responseScope,'comprehensive_tour');assert.match(instructions,/도입부.*1부.*2부.*3부.*4부.*5부.*6부.*7부/s);assert.match(instructions,/brief·standard·full은 깊이와 분량만 다르고 이 구조는 같습니다/);assert.doesNotMatch(instructions,/3~5문단/);}
+test('comprehensive guidance treats seven parts as optional research structure',()=>{
+ for(const detailLevel of ['brief','standard','full']){const tour=buildDocentTourV2(packet({detailLevel,question:'세림아파트 역사를 도슨트로 해설해 줘'})),instructions=docentTourInstructions(tour);assert.equal(tour.responseScope,'comprehensive_tour');assert.match(instructions,/자료 없는 부는 생략/);assert.match(instructions,/공통 사진·해설 구성 우선순위/);assert.doesNotMatch(instructions,/자료가 없는 부도 생략하지 말고/);}
 });
 
 test('focused building-year and photo questions do not force the full seven-part response',()=>{
@@ -151,9 +151,9 @@ test('unreviewed photos with an image and source page are shown as unverified re
 
 test('comprehensive instructions say which photos follow which part so cards land between paragraphs',()=>{
  const tour=buildDocentTourV2(packet()),text=docentTourInstructions(tour);
- assert.match(text,/사진 배치: 각 부를 쓴 직후/);
+ assert.match(text,/사진 배치 후보/);
  for(const section of tour.sections)for(const id of section.photoIds)assert.ok(text.includes(`${section.order}부 뒤: `)&&text.includes(id),`${section.order}부 ${id}`);
- assert.match(text,/이 목록에 없는 부에는 사진을 넣지 마세요/);
+ assert.match(text,/부 번호보다 해설과의 관련성을 우선/);
  const noPhotos=buildDocentTourV2(packet({photos:[],videos:[]}));
- assert.ok(!docentTourInstructions(noPhotos).includes('사진 배치:'));
+ assert.ok(!docentTourInstructions(noPhotos).includes('사진 배치 후보:'));
 });
