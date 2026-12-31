@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        source: ${{ fromJSON(inputs.sources || '["seoulsheet --dataset OA-20885", "seoulsheet --dataset OA-22547,OA-22546,OA-22548,OA-22129", "seoulsheet --dataset OA-12883,OA-22158,OA-22652,OA-12978", "seoulsheet --dataset OA-22133,OA-22136,OA-15369,OA-21249,OA-21250,OA-15378", "seoulsheet --dataset OA-15593,OA-22844,OA-15634,OA-22121,OA-23062"]') }}
+        source: ${{ fromJSON(inputs.sources || '["seoulsheet --dataset OA-15446,OA-15447,OA-12036,OA-22843", "seoulsheet --dataset OA-22128,OA-22132"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
