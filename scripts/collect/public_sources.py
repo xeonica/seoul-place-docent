@@ -269,18 +269,15 @@ def seoulfile():
         print(oa, '파일', files[:5], '이용조건', sorted(set(re.findall(r'(?:공공누리|저작자|출처표시|제\d유형|CC BY)[^<"]{0,40}', t)))[:4])
         if not files:
             if oa == SEOUL_OA[0]:
-                js = [urllib.parse.urljoin('https://data.seoul.go.kr/', u) for u in re.findall(r'<script[^>]+src="([^"]+)"', t)]
-                js = [u for u in js if urllib.parse.urlsplit(u).netloc == 'data.seoul.go.kr' and not re.search(r'jquery|swiper|chart|vendor', u, re.I)]
-                print(oa, js)
-                docs = [('page', t)]
-                for u in js[:25] + [f'https://data.seoul.go.kr/dataList/dataView.do?onepagerow=1000&srvType=S&infId={oa}&serviceKind=1']:
-                    try:
-                        docs.append((u, get(u)))
-                    except SystemExit as e:
-                        print(oa, e)
-                for u, d in docs:
-                    for m in list(re.finditer(r'function doAction\b.{0,1500}|dataView\.do.{0,200}|[^"\'\s]*(?:sheet|csv)[^"\'\s]*download[^"\'\s]*', d, re.S))[:5]:
-                        print(oa, '..', u[-50:], re.sub(r'\s+', ' ', m[0]))
+                for m in list(re.finditer(r'dataDiv.{0,60}|(?:url|action)\s*[:=]\s*["\'][^"\']+["\'].{0,120}', t, re.S))[:40]:
+                    print(oa, 'P', re.sub(r'\s+', ' ', m[0]))
+                try:
+                    v = get(f'https://data.seoul.go.kr/dataList/dataView.do?onepagerow=1000&srvType=S&infId={oa}&serviceKind=1&pageNo=1&ssUserId=SAMPLE_VIEW&strWhere=&strOrderby=')
+                    print(oa, 'V', len(v), re.sub(r'\s+', ' ', v)[:1500])
+                    for m in list(re.finditer(r'\w+Action\b.{0,500}|<form.{0,900}|[\w/.:]*download[\w/.:]*', v, re.S))[:12]:
+                        print(oa, 'V', re.sub(r'\s+', ' ', m[0]))
+                except SystemExit as e:
+                    print(oa, e)
             continue
         url = 'https://datafile.seoul.go.kr/bigfile/iot/inf/nio_download.do?&useCache=false'
         try:
