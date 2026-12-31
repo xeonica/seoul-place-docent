@@ -1,8 +1,10 @@
 import {archiveImageBlocks} from '@/lib/mcp-archive-images';
 import {livePublicDataTool, lookupLivePublicData} from '@/lib/live-public-data';
-import {bigQueryGitHubCandidates,bigQueryHansungArchive,bigQueryPlaceCandidates} from '@/lib/bigquery-place';
+import {bigQueryAreaCandidates,bigQueryGitHubCandidates,bigQueryHansungArchive,bigQueryPlaceCandidates} from '@/lib/bigquery-place';
 import {env} from '@/lib/runtime-env';
 import {searchResearchRecords,placeResearchCandidates} from '@/lib/research-catalog';
+import {searchDistrictArchive} from '@/lib/district-archive';
+import {exactAddressMatch} from '@/lib/place-mentions';
 import {z} from 'zod';
 import {archiveStats, archivePlaceEvidenceLinks,archiveApprovedHistoricalFacts} from '@/lib/archive-db';
 import {getDocentStory, getFullDocentStory,getRegionalHistoricalPhotoPreviews} from '@/lib/docent-data';
@@ -25,6 +27,11 @@ import {showPlacePhotosTool,showPlacePhotos,SHOW_PLACE_PHOTOS} from '@/lib/place
 
 export const dynamic = 'force-dynamic';
 const MAX_BODY_BYTES = 32768;
+const SCOPE_INSTRUCTIONS = 'districtArchive와 bigQueryAreaResearch는 주소가 똑같지 않아도 동 이름·장소 이름·지번·좌표로 찾은 자료입니다. 각 자료의 scope와 scopeNote가 말하는 범위 안에서만 쓰세요. neighborhood·nearby·same_road는 동네 이야기에 “○○동 자료”라고 밝혀 넣고, 이 건물의 기록·사진·사건으로 쓰지 마세요. same_name·same_parcel·same_address·same_building_number도 지금 건물과 같은 곳인지는 확인되지 않았다고 밝히세요. 제목과 날짜, 제공기관 또는 신문사를 적고 sourceUrl을 원문 링크로 붙이세요. 이용조건이 확인되지 않은 사진은 이미지를 직접 싣지 말고 원문 링크로 안내하세요.';
+const toPoint = (point: {status?: string; x?: unknown; y?: unknown} | null) => point?.status === 'verified' && point.x != null && point.y != null
+  ? {longitude: Number(point.x), latitude: Number(point.y)} : null;
+/** The area search can do without coordinates, so a slow map lookup must not hold it up. */
+const pointSoon = (point: Promise<Parameters<typeof toPoint>[0]>) => Promise.race([point, new Promise<null>(resolve => setTimeout(resolve, 3000, null))]);
 const headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'};
 
 const tools: McpTool[] = [
@@ -190,7 +197,9 @@ async function execute(request: Request, name: string, args: Record<string, unkn
           const [bigQueryGitHubResearch,hansungArchive] = await Promise.all([
             bigQueryGitHubCandidates(request,input), bigQueryHansungArchive(request,input),
           ]);
-          return textResult({...searchResearchRecords(input),bigQueryGitHubResearch,hansungArchive});
+          const districtArchive = input.district && (input.dong || input.placeName)
+            ? await searchDistrictArchive({district:input.district,dong:input.dong,placeName:input.placeName},input) : undefined;
+          return textResult({...searchResearchRecords(input),districtArchive,bigQueryGitHubResearch,hansungArchive});
         }
         const address = await verifyAddress(input.token, env);
         const research=input.query?searchResearchRecords({query:input.query,district:input.district,offset:input.offset,limit:input.limit}):placeResearchCandidates(address.sggNm,address.emdNm,address.bdNm);
@@ -214,7 +223,9 @@ async function execute(request: Request, name: string, args: Record<string, unkn
           evidence: scene.evidence,
         }));
         const nextOffset = input.offset + scenes.length;
-        const [bigQueryResearch,bigQueryGitHubResearch,hansungArchive] = await Promise.all([
+        const [districtArchive,bigQueryAreaResearch,bigQueryResearch,bigQueryGitHubResearch,hansungArchive] = await Promise.all([
+          searchDistrictArchive({...address,district:address.sggNm,dong:address.emdNm,placeName:address.bdNm},input),
+          pointSoon(coordinates(address,env).catch(() => null)).then(point => bigQueryAreaCandidates(request,{...address,pnu:parcelNumber(address)},toPoint(point),input.limit,input.offset)),
           bigQueryPlaceCandidates(request,address,input.limit,input.offset),
           bigQueryGitHubCandidates(request,{district:address.sggNm,dong:address.emdNm,placeName:address.bdNm,query:input.query,limit:input.limit,offset:input.offset}),
           bigQueryHansungArchive(request,{...input,roadAddr:address.roadAddr,district:address.sggNm}),
@@ -222,7 +233,7 @@ async function execute(request: Request, name: string, args: Record<string, unkn
         const [placeEvidenceLinks,regionalHistoryFacts]=await Promise.all([archivePlaceEvidenceLinks(env.DB,{buildingManagementNumber:address.bdMgtSn,pnu:parcelNumber(address)}),archiveApprovedHistoricalFacts(env.DB,address.sggNm,address.emdNm)]);
         const registerContext=await getPlaceRegisterContext(address,env);
         return textResult({
-          address,research,bigQueryResearch,bigQueryGitHubResearch,hansungArchive,placeEvidenceLinks,
+          address,research,districtArchive,bigQueryResearch,bigQueryAreaResearch,bigQueryGitHubResearch,hansungArchive,placeEvidenceLinks,
           place: {records: registerContext.records},
           registerDiagnostics:registerContext.diagnostics,
           neighborhood: {
@@ -249,6 +260,7 @@ async function execute(request: Request, name: string, args: Record<string, unkn
           const found = await searchAddresses(input.address!, 1, env);
           // A landmark name (bridge, plaza, park) has no road address; continue with the place-name flow.
           if (!found.candidates.length) landmarkName = input.address!;
+          else if (exactAddressMatch(input.address!, found.candidates, found.total)) token = exactAddressMatch(input.address!, found.candidates, found.total)!.token;
           else if (found.candidates.length !== 1 || found.total !== 1) {
             return textResult({needsChoice: true, note: found.candidates.length ? '일치하는 서울 주소 후보' : '서울 주소를 찾지 못했어요. 도로명과 건물번호를 확인해 주세요.', candidates: found.candidates.slice(0, 10).map(c => ({roadAddr: c.roadAddr, jibunAddr: c.jibunAddr, token: c.token}))});
           }
@@ -277,15 +289,19 @@ async function execute(request: Request, name: string, args: Record<string, unkn
             if(seenPhotos.has(key))return false;seenPhotos.add(key);return true;
           }).slice(0,8);
           const roadview = {provider:'카카오맵',searchUrl:kakao?.placeUrl||'https://map.kakao.com/link/search/'+encodeURIComponent(place),url:kakao?`https://map.kakao.com/link/roadview/${kakao.y},${kakao.x}`:null};
-          const responsePacket = {...packet,place:{name:place,records:[],status:'landmark_by_name'},
+          const [districtArchive,bigQueryAreaResearch] = district ? await Promise.all([
+            searchDistrictArchive({district,dong,placeName:place}),
+            bigQueryAreaCandidates(request,{sggNm:district,emdNm:dong,bdNm:place},kakao?{longitude:kakao.x,latitude:kakao.y}:null),
+          ]) : [undefined,undefined];
+          const responsePacket = {...packet,districtArchive,bigQueryAreaResearch,place:{name:place,records:[],status:'landmark_by_name'},
             landmark:{name:place,district:district||null,dong:dong||null,matchedBy:kakao?'kakao_keyword+research_catalog':'research_catalog',researchTotal:landmark.research.total,landmarkRecords:landmark.landmarkSceneCount,neighborhoodRecords:landmark.neighborhoodSceneCount,roadAddress:null,
               kakaoPlace:kakao?{name:kakao.name,category:kakao.category,addressName:kakao.addressName,placeUrl:kakao.placeUrl}:null,coordinates:kakao?{latitude:kakao.y,longitude:kakao.x}:null},
-            roadview,videos,visuals:{photos,photoCount:photos.length,videoCount:videos.records.length,emptyNote:null},instructions:packet.instructions+'\n'+LANDMARK_INSTRUCTIONS};
+            roadview,videos,visuals:{photos,photoCount:photos.length,videoCount:videos.records.length,emptyNote:null},instructions:packet.instructions+'\n'+LANDMARK_INSTRUCTIONS+'\n'+SCOPE_INSTRUCTIONS};
           const tourPlan = buildPlaceDocentTourV2({packet:responsePacket,placeRecords:[],photos,videos,placeEvidenceLinks:{items:[]},regionalHistoryFacts:{records:[]}});
           responsePacket.instructions += '\n'+docentTourInstructions(tourPlan)+'\n현재 모습에 roadview.url이 있으면 “카카오 로드뷰 열기” 링크를, 없으면 roadview.searchUrl을 “카카오맵에서 장소 확인” 링크로 제공하세요. 로드뷰 촬영일은 확인되지 않았으며 과거 기록 사진으로 인용하지 마세요.';
           const result = textResult({...responsePacket,tourPlan});
           const imageBlocks = await archiveImageBlocks(photos);
-          return {...result,content:[...result.content,...imageBlocks],structuredContent:{photos,photoPreviews:photos,tourPlan,roadview}};
+          return {...result,content:[...result.content,...imageBlocks],structuredContent:{photos,photoPreviews:photos,tourPlan,roadview,districtArchive,bigQueryAreaResearch,instructions:responsePacket.instructions}};
         }
         const address = await verifyAddress(token!, env);
         const [placeEvidenceLinks,regionalHistoryFacts]=await Promise.all([archivePlaceEvidenceLinks(env.DB,{buildingManagementNumber:address.bdMgtSn,pnu:parcelNumber(address)}),archiveApprovedHistoricalFacts(env.DB,address.sggNm,address.emdNm)]);
@@ -304,11 +320,14 @@ async function execute(request: Request, name: string, args: Record<string, unkn
           if(seenPhotos.has(key))return false;seenPhotos.add(key);return true;
         }).slice(0,8);
         const research=placeResearchCandidates(address.sggNm,address.emdNm,address.bdNm);
-        const [bigQueryResearch,bigQueryGitHubResearch,hansungArchive,point] = await Promise.all([
+        const pendingPoint = coordinates(address,env).catch(() => null);
+        const [districtArchive,bigQueryAreaResearch,bigQueryResearch,bigQueryGitHubResearch,hansungArchive,point] = await Promise.all([
+          searchDistrictArchive({...address,district:address.sggNm,dong:address.emdNm,placeName:address.bdNm}),
+          pointSoon(pendingPoint).then(point => bigQueryAreaCandidates(request,{...address,pnu:parcelNumber(address)},toPoint(point))),
           bigQueryPlaceCandidates(request,address),
           bigQueryGitHubCandidates(request,{district:address.sggNm,dong:address.emdNm,placeName:address.bdNm}),
           bigQueryHansungArchive(request,{roadAddr:address.roadAddr,district:address.sggNm}),
-          coordinates(address,env).catch(() => null),
+          pendingPoint,
         ]);
         const roadview = {
           provider: '카카오맵',
@@ -317,12 +336,12 @@ async function execute(request: Request, name: string, args: Record<string, unkn
             ? `https://map.kakao.com/link/roadview/${point.y},${point.x}`
             : null,
         };
-        const responsePacket={...packet,roadview,research,bigQueryResearch,bigQueryGitHubResearch,hansungArchive,placeEvidenceLinks,regionalHistoryFacts,videos,registerDiagnostics:registerContext.diagnostics,visuals:{photos,photoCount:photos.length,videoCount:videos.records.length,emptyNote:null},instructions:packet.instructions+(hansungArchive?.records.length ? ' hansungArchive는 한성대 공식 아카이브 원문 목록입니다. 관련 기록은 제목과 원문 링크로 안내하고, 기록 본문에서 확인한 사실만 해설에 인용하세요.' : '')+' bigQueryResearch와 bigQueryGitHubResearch에는 검토 후보와 원문 링크만 있습니다. 확정 근거나 시각자료로 사용하지 마세요.'+'\nplaceEvidenceLinks의 usableAsDirectEvidence가 true인 항목만 승인된 직접 장소 근거로 사용하세요. false인 항목은 미승인 후보이며 relation 범위를 넘겨 설명하지 마세요.\nregisterDiagnostics의 current.status가 ready일 때만 현재 건물의 공식 대장정보로 설명하세요. 사용승인일을 최초 건립일로 말하지 마세요. closed.status가 ready여도 폐쇄말소대장은 같은 필지의 과거 대장 후보입니다. 폐쇄 유형·건물 PK·현재 건물의 PK와 명칭을 대조하기 전에는 철거, 동일 건물, 이전 부지라고 단정하지 마세요. same_parcel_historical_candidate와 identity_ambiguous는 후보 상태이며 건물 직접 이력으로 인용하지 마세요. key_missing, unauthorized, query_failed, schema_mismatch는 조회 실패 상태이지 자료 없음이 아닙니다.\nphotos의 imageUrl은 같은 evidenceId의 원문 자료에 연결된 참고 이미지입니다. 동네·주변 범위 사진은 입력한 건물 자체의 사진이나 직접 역사 근거가 아닙니다. formalEvidenceApproval 상태를 바꾸지 않으며 사진 자체만으로 역사 주장을 뒷받침하지 않습니다. 이미지 블록은 AI가 사진을 확인하는 용도이며 사용자 화면에는 보이지 않습니다. 사용자에게 사진을 보여 주려면 사진을 다루는 문단 바로 뒤에서 show_place_photos를 호출하세요. 본문에 이미지 마크다운을 쓰지 말고, 사진을 언급할 때 날짜·소장기관·장소 범위와 sourceUrl 원문 링크를 함께 적으세요. 사진과 연결된 evidenceId를 확인하고 해당 건물·부지 사진과 동네 맥락 사진을 명확히 구별하세요. 사진의 표시 순서는 직접 장소 기록, 주변 기록, 동네 기록을 우선하되 시간 흐름과 설명 관련성을 고려하세요. 일반 이미지 검색 결과를 MCP 기록 사진과 섞어 쓰지 마세요. 필요하면 해설 끝 「웹 검색 참고 사진」 별도 섹션에만 두고 「MCP 기록이 아닌 웹 검색 사진」임을 밝히세요. 출처는 각 사진 캡션과 해당 역사 문단에 가깝게 연결하세요. 사진을 직접 볼 수 없는 독자도 이해하도록, 기록 본문에서 확인되는 구체적인 단서와 그 의미를 해설하세요. relatedEvidenceIds는 다른 시기나 생활 모습과 연결할 후보입니다. 실제 같은 장소·시점인지 확인하고, 맞는 자료가 없으면 일반 현장 해설을 이어가세요. 관련 영상은 이야기와 연결될 때 원문으로 안내하고 시간 링크는 verifiedSegments만 사용하세요. research는 GitHub 조사자료 후보로 확정 근거 ID가 아닙니다. 검토·권리·장소 상태를 내부적으로 확인하고 검증된 항목만 필요한 문단에 사용하세요.'};
+        const responsePacket={...packet,roadview,research,districtArchive,bigQueryResearch,bigQueryAreaResearch,bigQueryGitHubResearch,hansungArchive,placeEvidenceLinks,regionalHistoryFacts,videos,registerDiagnostics:registerContext.diagnostics,visuals:{photos,photoCount:photos.length,videoCount:videos.records.length,emptyNote:null},instructions:packet.instructions+(hansungArchive?.records.length ? ' hansungArchive는 한성대 공식 아카이브 원문 목록입니다. 관련 기록은 제목과 원문 링크로 안내하고, 기록 본문에서 확인한 사실만 해설에 인용하세요.' : '')+' bigQueryResearch와 bigQueryGitHubResearch에는 검토 후보와 원문 링크만 있습니다. 확정 근거나 시각자료로 사용하지 마세요.\n'+SCOPE_INSTRUCTIONS+'\nplaceEvidenceLinks의 usableAsDirectEvidence가 true인 항목만 승인된 직접 장소 근거로 사용하세요. false인 항목은 미승인 후보이며 relation 범위를 넘겨 설명하지 마세요.\nregisterDiagnostics의 current.status가 ready일 때만 현재 건물의 공식 대장정보로 설명하세요. 사용승인일을 최초 건립일로 말하지 마세요. closed.status가 ready여도 폐쇄말소대장은 같은 필지의 과거 대장 후보입니다. 폐쇄 유형·건물 PK·현재 건물의 PK와 명칭을 대조하기 전에는 철거, 동일 건물, 이전 부지라고 단정하지 마세요. same_parcel_historical_candidate와 identity_ambiguous는 후보 상태이며 건물 직접 이력으로 인용하지 마세요. key_missing, unauthorized, query_failed, schema_mismatch는 조회 실패 상태이지 자료 없음이 아닙니다.\nphotos의 imageUrl은 같은 evidenceId의 원문 자료에 연결된 참고 이미지입니다. 동네·주변 범위 사진은 입력한 건물 자체의 사진이나 직접 역사 근거가 아닙니다. formalEvidenceApproval 상태를 바꾸지 않으며 사진 자체만으로 역사 주장을 뒷받침하지 않습니다. 이미지 블록은 AI가 사진을 확인하는 용도이며 사용자 화면에는 보이지 않습니다. 사용자에게 사진을 보여 주려면 사진을 다루는 문단 바로 뒤에서 show_place_photos를 호출하세요. 본문에 이미지 마크다운을 쓰지 말고, 사진을 언급할 때 날짜·소장기관·장소 범위와 sourceUrl 원문 링크를 함께 적으세요. 사진과 연결된 evidenceId를 확인하고 해당 건물·부지 사진과 동네 맥락 사진을 명확히 구별하세요. 사진의 표시 순서는 직접 장소 기록, 주변 기록, 동네 기록을 우선하되 시간 흐름과 설명 관련성을 고려하세요. 일반 이미지 검색 결과를 MCP 기록 사진과 섞어 쓰지 마세요. 필요하면 해설 끝 「웹 검색 참고 사진」 별도 섹션에만 두고 「MCP 기록이 아닌 웹 검색 사진」임을 밝히세요. 출처는 각 사진 캡션과 해당 역사 문단에 가깝게 연결하세요. 사진을 직접 볼 수 없는 독자도 이해하도록, 기록 본문에서 확인되는 구체적인 단서와 그 의미를 해설하세요. relatedEvidenceIds는 다른 시기나 생활 모습과 연결할 후보입니다. 실제 같은 장소·시점인지 확인하고, 맞는 자료가 없으면 일반 현장 해설을 이어가세요. 관련 영상은 이야기와 연결될 때 원문으로 안내하고 시간 링크는 verifiedSegments만 사용하세요. research는 GitHub 조사자료 후보로 확정 근거 ID가 아닙니다. 검토·권리·장소 상태를 내부적으로 확인하고 검증된 항목만 필요한 문단에 사용하세요.'};
         const tourPlan=buildPlaceDocentTourV2({packet:responsePacket,placeRecords,photos,videos,placeEvidenceLinks,regionalHistoryFacts});
         responsePacket.instructions+='\n'+docentTourInstructions(tourPlan)+'\n현재 모습에 roadview.url이 있으면 “카카오 로드뷰 열기” 링크를 제공하세요. 없으면 roadview.searchUrl을 “카카오맵에서 주소 확인” 링크로 제공하세요. 로드뷰 촬영일·촬영 가능 여부는 확인되지 않았으며 로드뷰를 과거 기록 사진으로 인용하지 마세요.';
         const result=textResult({...responsePacket,tourPlan});
         const imageBlocks=await archiveImageBlocks(photos);
-        return {...result,content:[...result.content,...imageBlocks],structuredContent:{photos,photoPreviews:photos,tourPlan,roadview,registerDiagnostics:registerContext.diagnostics}};
+        return {...result,content:[...result.content,...imageBlocks],structuredContent:{photos,photoPreviews:photos,tourPlan,roadview,registerDiagnostics:registerContext.diagnostics,districtArchive,bigQueryAreaResearch,instructions:responsePacket.instructions}};
       }
       case SHOW_PLACE_PHOTOS:
         return showPlacePhotos(args);
